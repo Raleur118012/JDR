@@ -1,0 +1,551 @@
+import * as R from './rules.js';
+import { openStore } from './store.js';
+
+// ---------- Utilitaires ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (['value', 'checked', 'disabled', 'selected'].includes(k)) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+// Remplace le contenu d'un élément en ignorant les valeurs vides (null, false).
+function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false)); }
+const pref = {
+  get(k, d) { try { return localStorage.getItem('vo:' + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('vo:' + k, v); } catch { /* ignoré */ } },
+};
+const euros = n => (n ?? 0).toLocaleString('fr-FR') + ' $';
+const heure = iso => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function toast(msg) {
+  const t = h('div', { class: 'toast', role: 'status', text: msg });
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+function uid() {
+  let id = pref.get('uid', null);
+  if (!id) { id = 'u' + crypto.getRandomValues(new Uint32Array(2)).join('').slice(0, 14); pref.set('uid', id); }
+  return id;
+}
+
+// ---------- État ----------
+const S = {
+  store: null, uid: uid(), code: null, party: null, chars: [], rolls: [],
+  me: null, meLoaded: false, tab: pref.get('tab', 'table'),
+  mode: pref.get('mode', 'num'), // 'num' = dés numériques, 'reel' = je saisis mes vrais dés
+  act: { carac: 'CHA', comp: '', adv: 'normal', quoi: '', dd: '' },
+  lastAction: null, unwatch: null,
+};
+const isMJ = () => S.party && S.party.mj_id === S.uid;
+const meName = () => S.me?.nom || S.me?.joueur || pref.get('pseudo', '') || 'Joueur';
+
+// ---------- Sauvegarde du personnage (une écriture à la fois) ----------
+let saveTimer = null, saveChain = Promise.resolve();
+function saveMe(now) {
+  clearTimeout(saveTimer);
+  const go = () => {
+    const snapshot = JSON.parse(JSON.stringify(S.me));
+    saveChain = saveChain.then(() => S.store.saveChar(S.code, S.uid, snapshot)).catch(e => { console.error(e); toast('Sauvegarde impossible pour le moment.'); });
+  };
+  now ? go() : (saveTimer = setTimeout(go, 400));
+}
+async function log(entry) {
+  try { await S.store.addRoll(S.code, { uid: S.uid, who: meName(), ...entry }); }
+  catch (e) { console.error(e); toast('Le jet n\'a pas pu être partagé.'); }
+}
+
+// ---------- Saisie d'un jet (numérique ou vrais dés) ----------
+// Renvoie un bloc qui appelle onResult({dice, total, manual}).
+function diceControl(spec, onResult, { label, nb = 1 } = {}) {
+  const [min, max] = R.rangeOf(spec);
+  if (S.mode === 'num') {
+    return h('button', { class: 'btn roll', type: 'button', onclick: () => onResult({ ...R.rollSpec(spec), manual: false }) },
+      label || ('Lancer ' + spec));
+  }
+  const { s } = R.parseDice(spec);
+  const inputs = Array.from({ length: nb }, (_, i) => h('input', {
+    type: 'number', inputmode: 'numeric', min: nb > 1 ? 1 : min, max: nb > 1 ? s : max, class: 'num',
+    'aria-label': nb > 1 ? `Dé ${i + 1}` : `Résultat ${spec}`, placeholder: nb > 1 ? `d${s}` : `${min}–${max}`,
+  }));
+  const go = () => {
+    const vals = inputs.map(i => parseInt(i.value, 10));
+    const lo = nb > 1 ? 1 : min, hi = nb > 1 ? s : max;
+    if (vals.some(v => !Number.isInteger(v) || v < lo || v > hi)) { toast(`Entrez un résultat entre ${lo} et ${hi}.`); inputs[0].focus(); return; }
+    onResult({ dice: vals, total: vals.reduce((a, b) => a + b, 0), manual: true });
+  };
+  inputs.forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
+  return h('span', { class: 'manual' }, inputs, h('button', { class: 'btn roll', type: 'button', onclick: go }, label ? label.replace(/^Lancer/, 'Valider') : 'Valider'));
+}
+const chips = (dice, kept) => h('span', { class: 'chips' }, dice.map((d, i) =>
+  h('span', { class: 'die' + (dice.length > 1 && kept != null && i === dice.indexOf(kept) ? ' kept' : '') + (kept != null && dice.length > 1 && i !== dice.indexOf(kept) ? ' dropped' : ''), text: d })));
+
+// ---------- Navigation ----------
+async function route() {
+  const m = /^#p-([a-z0-9]{6})$/.exec(location.hash);
+  S.unwatch?.(); S.unwatch = null;
+  if (!m) { S.code = null; S.party = null; return renderLobby(); }
+  S.code = m[1]; S.party = null; S.chars = []; S.rolls = []; S.me = null; S.meLoaded = false; S.charsLoaded = false;
+  renderShell();
+  const timer = setTimeout(() => { if (!S.party) setStatus('La partie ne répond pas encore. Vérifiez le lien ou votre connexion.'); }, 10000);
+  S.unwatch = S.store.watch(S.code, {
+    onParty(p) {
+      clearTimeout(timer);
+      if (!p) { setStatus('Aucune partie ne correspond à ce lien.'); return; }
+      const first = !S.party;
+      S.party = p;
+      remember(p);
+      initMe();
+      if (first) renderParty(); else { renderHeader(); renderScene(); if (S.tab === 'mj') renderTab(); }
+    },
+    onChars(list) {
+      S.chars = list;
+      if (!S.charsLoaded) { S.charsLoaded = true; if (initMe() && S.party) renderTab(); }
+      if (S.party && (S.tab === 'joueurs' || S.tab === 'mj')) renderTab();
+      renderActionPanel();
+    },
+    onRolls(list) { S.rolls = list; renderJournal(); },
+    onError(e) { console.error(e); setStatus('Connexion perdue avec le serveur. Les changements reprendront à la reconnexion.'); },
+  });
+}
+// Charge ma fiche une seule fois, quand la partie et la liste des fiches sont arrivées.
+function initMe() {
+  if (S.meLoaded || !S.party || !S.charsLoaded) return false;
+  const mine = S.chars.find(c => c.uid === S.uid);
+  S.me = mine ? mine.data : { joueur: pref.get('pseudo', ''), nom: '', rolls: {}, comps: [], rerollUsed: false };
+  S.meLoaded = true;
+  return true;
+}
+function remember(p) {
+  let list = [];
+  try { list = JSON.parse(pref.get('recent', '[]')); } catch { list = []; }
+  list = [{ code: p.code, name: p.name }, ...list.filter(x => x.code !== p.code)].slice(0, 8);
+  pref.set('recent', JSON.stringify(list));
+}
+
+// ---------- Accueil ----------
+function renderLobby() {
+  document.title = 'Vies Ordinaires';
+  const app = document.getElementById('app');
+  const pseudo = h('input', { id: 'pseudo', class: 'field', maxlength: 40, placeholder: 'Ex. Raf', value: pref.get('pseudo', '') });
+  const nomPartie = h('input', { id: 'nom-partie', class: 'field', maxlength: 80, placeholder: 'Ex. La première année en coloc' });
+  const code = h('input', { id: 'code', class: 'field mono', maxlength: 200, placeholder: 'Code à 6 caractères ou lien' });
+  const create = async e => {
+    e.preventDefault();
+    if (!pseudo.value.trim()) { toast('Choisissez un pseudo.'); pseudo.focus(); return; }
+    pref.set('pseudo', pseudo.value.trim());
+    try {
+      const c = await S.store.createParty({ name: nomPartie.value.trim() || 'Partie sans nom', mjId: S.uid });
+      location.hash = 'p-' + c;
+    } catch (err) { console.error(err); toast('Impossible de créer la partie pour le moment.'); }
+  };
+  const join = e => {
+    e.preventDefault();
+    if (pseudo.value.trim()) pref.set('pseudo', pseudo.value.trim());
+    const m = /([a-z0-9]{6})\s*$/i.exec(code.value.trim());
+    if (!m) { toast('Le code fait 6 caractères (lettres et chiffres).'); code.focus(); return; }
+    location.hash = 'p-' + m[1].toLowerCase();
+  };
+  let recent = [];
+  try { recent = JSON.parse(pref.get('recent', '[]')); } catch { recent = []; }
+
+  put(app, 
+    h('header', { class: 'lobby-hero' }, h('div', { class: 'wrap' },
+      h('p', { class: 'eyebrow', text: 'Jeu de rôle de la vie moderne · règles v0.2' }),
+      h('h1', {}, 'Vies Ordinaires'),
+      h('p', { class: 'lede', text: 'Un loyer à payer, un entretien demain, un rêve à réaliser. Créez votre personnage aux dés et affrontez le quotidien, entre amis, autour d\'une table ou à distance.' }),
+      h('div', { class: 'hero-dice', 'aria-hidden': 'true' }, ['d4', 'd6', 'd8', 'd10', 'd12', 'd20'].map(d => h('span', { class: 'die big', text: d }))),
+    )),
+    h('main', { class: 'wrap lobby' },
+      modeBanner(),
+      h('section', { class: 'card' },
+        h('label', { for: 'pseudo', class: 'lab' }, 'Votre pseudo de joueur'), pseudo),
+      h('div', { class: 'grid2' },
+        h('form', { class: 'card', onsubmit: create },
+          h('h2', {}, 'Créer une partie'),
+          h('p', { class: 'muted', text: 'Vous serez le meneur de jeu. Partagez ensuite le lien aux joueurs.' }),
+          h('label', { for: 'nom-partie', class: 'lab' }, 'Nom de la partie'), nomPartie,
+          h('button', { class: 'btn primary', type: 'submit' }, 'Créer la partie')),
+        h('form', { class: 'card', onsubmit: join },
+          h('h2', {}, 'Rejoindre une partie'),
+          h('p', { class: 'muted', text: 'Collez le lien reçu, ou tapez le code de la partie.' }),
+          h('label', { for: 'code', class: 'lab' }, 'Code ou lien'), code,
+          h('button', { class: 'btn', type: 'submit' }, 'Rejoindre'))),
+      recent.length ? h('section', { class: 'card' }, h('h2', {}, 'Vos parties récentes'),
+        h('ul', { class: 'recent' }, recent.map(r => h('li', {}, h('a', { href: '#p-' + r.code, text: r.name }), h('span', { class: 'mono muted', text: r.code }))))) : null,
+    ));
+}
+function modeBanner() {
+  return S.store.mode === 'local'
+    ? h('p', { class: 'banner', role: 'note' }, h('strong', {}, 'Mode local. '), 'Le serveur de partage n\'est pas encore branché : la partie n\'est visible que dans ce navigateur (plusieurs onglets possibles).')
+    : null;
+}
+
+// ---------- Partie ----------
+function renderShell() {
+  put(document.getElementById('app'), 
+    h('div', { class: 'wrap', style: 'padding-block:3rem' }, h('p', { id: 'status', class: 'muted', text: 'Connexion à la partie…' })));
+}
+function setStatus(msg) {
+  const el = document.getElementById('status');
+  if (el) el.textContent = msg; else toast(msg);
+}
+
+function renderParty() {
+  document.title = S.party.name + ' · Vies Ordinaires';
+  const tabs = [['table', 'Table'], ['perso', 'Mon personnage'], ['joueurs', 'Joueurs'], ['mj', 'Meneur']];
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'table';
+  put(document.getElementById('app'), 
+    h('header', { class: 'topbar' }, h('div', { class: 'wrap topbar-in', id: 'header' })),
+    h('nav', { class: 'tabs wrap', role: 'tablist' }, tabs.map(([k, lab]) =>
+      h('button', { role: 'tab', id: 'tab-' + k, class: 'tab', 'aria-selected': String(S.tab === k), onclick: () => { S.tab = k; pref.set('tab', k); renderParty(); } }, lab))),
+    h('main', { class: 'wrap', id: 'tabpanel' }),
+  );
+  renderHeader();
+  renderTab();
+}
+
+function renderHeader() {
+  const el = document.getElementById('header');
+  if (!el) return;
+  const link = location.href.split('#')[0] + '#p-' + S.code;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); toast('Lien d\'invitation copié.'); }
+    catch { toast('Copie impossible : le lien est ' + link); }
+  };
+  const modeBtn = (k, lab) => h('button', { type: 'button', class: 'seg' + (S.mode === k ? ' on' : ''), 'aria-pressed': String(S.mode === k),
+    onclick: () => { S.mode = k; pref.set('mode', k); renderParty(); } }, lab);
+  put(el, 
+    h('a', { href: '#', class: 'brand', text: 'Vies Ordinaires' }),
+    h('div', { class: 'party-id' }, h('strong', { text: S.party.name }), h('span', { class: 'ticket mono', text: S.code })),
+    h('button', { class: 'btn small', type: 'button', onclick: copy }, 'Copier le lien d\'invitation'),
+    h('div', { class: 'segmented', role: 'group', 'aria-label': 'Façon de lancer les dés' }, modeBtn('num', 'Dés numériques'), modeBtn('reel', 'Mes vrais dés')),
+  );
+}
+
+function renderTab() {
+  const panel = document.getElementById('tabpanel');
+  if (!panel) return;
+  const y = window.scrollY;
+  if (S.tab === 'table') {
+    put(panel, modeBanner(), h('div', { class: 'table-grid' },
+      h('div', { class: 'col' }, h('section', { class: 'card scene', id: 'scene' }), h('section', { class: 'card', id: 'action' }), freeRollCard()),
+      h('section', { class: 'card journal' }, h('h2', {}, 'Journal des jets'), h('ol', { id: 'journal', class: 'log' }))));
+    renderScene(); renderActionPanel(); renderJournal();
+  } else if (S.tab === 'perso') {
+    put(panel, S.meLoaded ? charTab() : h('p', { class: 'muted', text: 'Chargement de votre fiche…' }));
+  } else if (S.tab === 'joueurs') {
+    put(panel, playersTab());
+  } else {
+    put(panel, mjTab());
+  }
+  window.scrollTo(0, y);
+}
+
+// ---------- Table : scène, action, jet libre, journal ----------
+function renderScene() {
+  const el = document.getElementById('scene');
+  if (!el) return;
+  const dd = R.DIFFICULTES.slice().reverse().find(d => S.party.dd >= d.dd);
+  put(el, 
+    h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: 'Scène en cours' }),
+      h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: S.party.dd }), dd ? h('span', { class: 'muted', text: dd.lab }) : null)),
+    h('p', { class: 'scene-text', text: S.party.scene || (isMJ() ? 'Décrivez la scène dans l\'onglet Meneur.' : 'Le meneur n\'a pas encore décrit la scène.') }));
+}
+
+function renderActionPanel() {
+  const el = document.getElementById('action');
+  if (!el || !S.meLoaded) return;
+  const d = R.derive(S.me);
+  const hasCaracs = R.CARACS.every(c => d.caracs[c.k] != null);
+  const a = S.act;
+  const dd = a.dd === '' ? S.party.dd : +a.dd;
+  const quoi = h('input', { id: 'act-quoi', class: 'field', maxlength: 120, placeholder: 'Ex. convaincre le client', value: a.quoi, oninput: e => { a.quoi = e.target.value; } });
+  const carac = h('select', { id: 'act-carac', class: 'field', onchange: e => { a.carac = e.target.value; renderActionPanel(); } },
+    R.CARACS.map(c => h('option', { value: c.k, selected: a.carac === c.k }, `${c.nom} (${c.k}) ${hasCaracs ? R.fmtMod(d.mods[c.k]) : ''}`)));
+  const comp = h('select', { id: 'act-comp', class: 'field', onchange: e => { a.comp = e.target.value; } },
+    h('option', { value: '' }, 'Aucune'), d.competences.map(c => h('option', { value: c, selected: a.comp === c }, c + ' (+3)')));
+  const adv = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Avantage' },
+    [['normal', 'Normal'], ['avantage', 'Avantage'], ['desavantage', 'Désavantage']].map(([k, lab]) =>
+      h('button', { type: 'button', class: 'seg' + (a.adv === k ? ' on' : ''), 'aria-pressed': String(a.adv === k), onclick: () => { a.adv = k; renderActionPanel(); } }, lab)));
+  const ddIn = h('input', { id: 'act-dd', class: 'field num', type: 'number', min: 1, max: 40, placeholder: String(S.party.dd), value: a.dd, oninput: e => { a.dd = e.target.value; } });
+
+  const doRoll = async (res, etincelle) => {
+    const mod = hasCaracs ? d.mods[a.carac] : 0;
+    const bonus = a.comp ? 3 : 0;
+    const kept = R.keptDie(res.dice, a.adv);
+    const total = kept + mod + bonus;
+    const ddUsed = a.dd === '' ? S.party.dd : +a.dd;
+    const out = R.outcome(kept, total, ddUsed);
+    const entry = { kind: 'action', quoi: a.quoi.trim(), carac: a.carac, mod, comp: a.comp, adv: a.adv, dice: res.dice, kept, total, dd: ddUsed, out: { k: out.k, lab: out.lab }, manual: res.manual, etincelle: !!etincelle };
+    S.lastAction = { ...entry, txt: out.txt };
+    renderActionPanel();
+    await log(entry);
+  };
+  const nb = a.adv === 'normal' ? 1 : 2;
+  const last = S.lastAction;
+  const etin = S.me?.jauges?.etincelle ?? 0;
+
+  put(el, 
+    h('h2', {}, 'Tenter une action'),
+    !hasCaracs ? h('p', { class: 'banner', text: 'Tirez vos caractéristiques dans « Mon personnage » pour que vos modificateurs comptent.' }) : null,
+    h('div', { class: 'form-grid' },
+      h('div', { class: 'span2' }, h('label', { for: 'act-quoi', class: 'lab' }, 'Que tentez-vous ?'), quoi),
+      h('div', {}, h('label', { for: 'act-carac', class: 'lab' }, 'Caractéristique'), carac),
+      h('div', {}, h('label', { for: 'act-comp', class: 'lab' }, 'Compétence'), comp),
+      h('div', {}, h('span', { class: 'lab' }, 'Avantage'), adv),
+      h('div', {}, h('label', { for: 'act-dd', class: 'lab' }, 'Difficulté (DD)'), ddIn)),
+    h('div', { class: 'roll-row' },
+      diceControl('1d20', res => doRoll(res), { label: nb > 1 ? 'Lancer 2d20' : 'Lancer 1d20', nb }),
+      h('span', { class: 'muted', text: `1d20 ${hasCaracs ? R.fmtMod(d.mods[a.carac]) : ''}${a.comp ? ' +3' : ''} contre DD ${dd}` })),
+    last ? h('div', { class: 'result out-' + last.out.k, 'aria-live': 'polite' },
+      h('div', { class: 'result-num mono', text: last.total }),
+      h('div', {}, h('strong', { text: last.out.lab }), h('p', { text: last.txt }),
+        h('p', { class: 'muted' }, chips(last.dice, last.kept), ` ${last.kept} ${R.fmtMod(last.mod)}${last.comp ? ' +3' : ''} = ${last.total} contre DD ${last.dd}`),
+        S.me?.done ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
+          S.me.jauges.etincelle = etin - 1; saveMe(true);
+          doRoll({ ...R.rollSpec(nb > 1 ? '2d20' : '1d20'), manual: false }, true);
+        } }, `Relancer avec 1 Étincelle (il en reste ${etin})`) : null)) : null,
+  );
+}
+
+function freeRollCard() {
+  const card = h('section', { class: 'card', id: 'free' });
+  let n = 1, s = 6, mod = 0;
+  const draw = () => {
+    const spec = `${n}d${s}`;
+    put(card, 
+      h('h2', {}, 'Jet libre'),
+      h('div', { class: 'free-row' },
+        h('label', { class: 'sr', for: 'free-n' }, 'Nombre de dés'),
+        h('input', { id: 'free-n', class: 'field num', type: 'number', min: 1, max: 10, value: n, onchange: e => { n = Math.max(1, Math.min(10, +e.target.value || 1)); draw(); } }),
+        h('div', { class: 'segmented dice-pick', role: 'group', 'aria-label': 'Type de dé' }, [4, 6, 8, 10, 12, 20, 100].map(x =>
+          h('button', { type: 'button', class: 'seg' + (s === x ? ' on' : ''), 'aria-pressed': String(s === x), onclick: () => { s = x; draw(); } }, 'd' + x))),
+        h('label', { class: 'sr', for: 'free-mod' }, 'Modificateur'),
+        h('input', { id: 'free-mod', class: 'field num', type: 'number', min: -20, max: 50, value: mod, title: 'Modificateur', onchange: e => { mod = +e.target.value || 0; draw(); } })),
+      h('div', { class: 'roll-row' }, diceControl(spec, res => log({ kind: 'libre', spec, mod, dice: res.dice, total: res.total + mod, manual: res.manual }), { label: 'Lancer ' + spec + (mod ? ' ' + R.fmtMod(mod) : '') })),
+    );
+  };
+  draw();
+  return card;
+}
+
+function renderJournal() {
+  const el = document.getElementById('journal');
+  if (!el) return;
+  if (!S.rolls.length) { put(el, h('li', { class: 'muted empty', text: 'Aucun jet pour l\'instant. Le premier jet apparaîtra ici pour toute la table.' })); return; }
+  put(el, ...S.rolls.map(({ created_at, entry: e }) => {
+    const meta = h('div', { class: 'log-meta' }, h('strong', { text: e.who || 'Joueur' }), h('span', { class: 'muted mono', text: heure(created_at) }), e.manual ? h('span', { class: 'tag', text: 'vrais dés' }) : null, e.etincelle ? h('span', { class: 'tag', text: 'Étincelle' }) : null);
+    let body;
+    if (e.kind === 'action') {
+      body = [h('p', { text: (e.quoi || 'Jet de ' + e.carac) }),
+        h('p', { class: 'muted' }, chips(e.dice || [], e.kept), ` ${e.carac} ${R.fmtMod(e.mod)}${e.comp ? ' · ' + e.comp + ' +3' : ''}${e.adv !== 'normal' ? ' · ' + e.adv : ''} = `, h('strong', { class: 'mono', text: e.total }), ` contre DD ${e.dd}`),
+        h('span', { class: 'badge out-' + (e.out?.k || 'reussite'), text: e.out?.lab || '' })];
+    } else if (e.kind === 'libre') {
+      body = [h('p', { class: 'muted' }, `${e.spec}${e.mod ? ' ' + R.fmtMod(e.mod) : ''} `, chips(e.dice || []), ' = ', h('strong', { class: 'mono', text: e.total }))];
+    } else if (e.kind === 'creation') {
+      body = [h('p', {}, `Création : ${e.lab} `, chips(e.dice || []), e.res ? ` → ${e.res}` : '', e.reroll ? ' (relance)' : '')];
+    } else if (e.kind === 'event') {
+      body = [h('p', {}, `Événement du mois${e.pour ? ' pour ' + e.pour : ''} `, chips(e.dice || []), ' → ', h('strong', { text: e.res }))];
+    } else {
+      body = [h('p', { text: e.text || '' })];
+    }
+    return h('li', { class: 'log-item' }, meta, body);
+  }));
+}
+
+// ---------- Mon personnage ----------
+function charTab() {
+  const me = S.me;
+  me.rolls ||= {}; me.comps ||= [];
+  const d = R.derive(me);
+  const rerender = () => renderTab();
+  const setRoll = async (slot, res) => {
+    const reroll = me.pendingReroll === slot.key;
+    me.rolls[slot.key] = { v: res.total, dice: res.dice, manual: res.manual };
+    if (reroll) { me.rerollUsed = true; delete me.pendingReroll; }
+    saveMe(true);
+    rerender();
+    const nd = R.derive(me);
+    log({ kind: 'creation', lab: slot.lab, dice: res.dice, res: describeSlot(slot.key, nd), manual: res.manual, reroll: !!reroll });
+  };
+
+  const ident = h('section', { class: 'card' },
+    h('h2', {}, 'Identité'),
+    h('div', { class: 'form-grid' },
+      h('div', {}, h('label', { for: 'c-nom', class: 'lab' }, 'Nom du personnage'),
+        h('input', { id: 'c-nom', class: 'field', maxlength: 60, value: me.nom || '', placeholder: 'Ex. Léo Martin', onchange: e => { me.nom = e.target.value.trim(); saveMe(); } })),
+      h('div', {}, h('label', { for: 'c-joueur', class: 'lab' }, 'Joueur'),
+        h('input', { id: 'c-joueur', class: 'field', maxlength: 40, value: me.joueur || '', onchange: e => { me.joueur = e.target.value.trim(); pref.set('pseudo', me.joueur); saveMe(); } })),
+      h('div', { class: 'span2' }, h('label', { for: 'c-metier', class: 'lab' }, 'Métier précis et description libre'),
+        h('textarea', { id: 'c-metier', class: 'field', rows: 2, maxlength: 600, placeholder: 'Ex. vendeur dans une boutique de vélos, toujours en retard le lundi', onchange: e => { me.notes = e.target.value; saveMe(); } }, me.notes || ''))),
+  );
+
+  const steps = R.STEPS.map((step, i) => h('section', { class: 'card step' },
+    h('h2', {}, h('span', { class: 'step-n mono', text: i + 1 }), step.titre),
+    h('p', { class: 'muted', text: step.aide }),
+    h('ul', { class: 'slots' }, step.slots.map(slot => {
+      const r = me.rolls[slot.key];
+      return h('li', { class: 'slot' },
+        h('span', { class: 'slot-lab' }, slot.lab, h('span', { class: 'muted mono', text: ' ' + slot.dice })),
+        r ? h('span', { class: 'slot-res' }, chips(r.dice || [r.v]), h('strong', { text: describeSlot(slot.key, d) || '' }))
+          : h('span', { class: 'slot-res' }, diceControl(slot.dice, res => setRoll(slot, res), { label: 'Lancer ' + slot.dice })),
+        r && !me.rerollUsed && !me.pendingReroll ? h('button', { class: 'btn ghost small', type: 'button', title: 'Une seule relance pendant toute la création', onclick: () => {
+          delete me.rolls[slot.key]; me.pendingReroll = slot.key; rerender();
+        } }, 'Relancer (joker)') : null,
+        !r && me.pendingReroll === slot.key ? h('span', { class: 'tag', text: 'joker' }) : null,
+      );
+    })),
+    step.titre === 'Patrimoine' && d.origine?.choix ? h('div', {},
+      h('label', { for: 'c-choix', class: 'lab' }, 'Bonus +1 au choix'),
+      h('select', { id: 'c-choix', class: 'field', onchange: e => { me.origineChoix = e.target.value; saveMe(true); rerender(); } },
+        h('option', { value: '' }, 'Choisir…'), d.origine.choix.map(k => h('option', { value: k, selected: me.origineChoix === k }, k)))) : null,
+  ));
+
+  const compsCard = h('section', { class: 'card' },
+    h('h2', {}, 'Compétences'),
+    h('p', { class: 'muted', text: `Celle de votre métier${d.metier ? ' (' + d.metier.comp + ')' : ''}, plus 3 au choix. Chacune ajoute +3 au jet quand elle s'applique.` }),
+    h('div', { class: 'comp-grid' }, R.COMPETENCES.filter(c => c !== d.metier?.comp).map(c => {
+      const on = me.comps.includes(c);
+      return h('label', { class: 'check' + (on ? ' on' : '') },
+        h('input', { type: 'checkbox', checked: on, disabled: !on && me.comps.length >= 3, onchange: e => {
+          me.comps = e.target.checked ? [...me.comps, c] : me.comps.filter(x => x !== c);
+          saveMe(true); rerender();
+        } }), c);
+    })),
+    h('p', { class: 'muted', text: `${me.comps.length} / 3 choisies` }),
+  );
+
+  const finish = h('section', { class: 'card' },
+    me.done ? sheetLive(me, d) : h('div', {},
+      h('h2', {}, 'Valider la fiche'),
+      h('p', { class: 'muted', text: d.complet ? 'Tout est tiré. Validez pour calculer vos jauges de départ (Santé, Moral, Argent, Temps, Étincelle).' : 'Il reste des jets, le bonus d\'origine ou des compétences à choisir.' }),
+      h('button', { class: 'btn primary', type: 'button', disabled: !d.complet, onclick: () => {
+        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; saveMe(true); rerender();
+        toast('Fiche validée.');
+      } }, 'Valider mon personnage')));
+
+  return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, steps, compsCard);
+}
+
+function describeSlot(key, d) {
+  if (key in R.NAISSANCE && key !== 'daltonisme') return d.naissance[key] || '';
+  if (R.CARACS.some(c => c.k === key)) return d.caracs[key] != null ? `${d.caracs[key]} (${R.fmtMod(d.mods[key])})` : '';
+  switch (key) {
+    case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
+    case 'age': return d.age ? d.age + ' ans' : '';
+    case 'famille': return d.famille || '';
+    case 'etudes': return d.etudes ? `${d.etudes} (score ${d.etudesScore})` : 'tirez d\'abord l\'Esprit';
+    case 'metier': return d.metier ? d.metier.lab : '';
+    case 'qualite': return d.qualite || '';
+    case 'defaut': return d.defaut || '';
+    case 'reve': return d.reve || '';
+    case 'daltonisme': return d.naissance.daltonisme || 'tirez d\'abord le sexe';
+    default: return d.apparence?.[key] || '';
+  }
+}
+
+function summaryCard(me, d) {
+  return h('section', { class: 'card sheet' },
+    h('p', { class: 'eyebrow', text: 'Fiche' }),
+    h('h2', { text: me.nom || 'Personnage sans nom' }),
+    h('p', { class: 'muted', text: [d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
+    h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
+      h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
+      h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),
+    h('dl', { class: 'facts' },
+      fact('Naissance', [d.naissance.sexe, d.naissance.region && (d.naissance.sexe === 'Femme' ? 'née' : 'né') + ' en ' + d.naissance.region, d.naissance.niveau].filter(Boolean).join(' · ')),
+      fact('Corps et esprit', [d.naissance.lateralite, d.naissance.daltonisme, d.naissance.neuro && d.naissance.neuro !== 'Aucune' ? d.naissance.neuro + ' (' + R.NEURO_EFFETS[d.naissance.neuro] + ')' : null, d.naissance.don && d.naissance.don !== 'Aucun don particulier' ? 'Don : ' + d.naissance.don : null].filter(Boolean).join(' · ')),
+      fact('Famille', [d.naissance.religion && 'Religion : ' + d.naissance.religion.toLowerCase(), d.naissance.internet].filter(Boolean).join(' · ')),
+      fact('Niveau de vie', d.origine ? d.origine.court + (d.bonusTexte ? ' (' + d.bonusTexte + ')' : '') : null),
+      fact('Apparence', Object.values(d.apparence).filter(Boolean).join(', ')),
+      fact('Revenu', d.salaire != null ? `${euros(d.salaire)} par mois (${d.revenuJour.toLocaleString('fr-FR')} $ / jour, PPA)` : null),
+      fact('Compétences', d.competences.join(', ')),
+      fact('Qualité / défaut', [d.qualite, d.defaut].filter(Boolean).join(' / ')),
+      fact('Rêve', d.reve)),
+  );
+}
+const fact = (k, v) => v ? [h('dt', { text: k }), h('dd', { text: v })] : null;
+
+function sheetLive(me, d) {
+  const J = me.jauges;
+  const row = (k, lab, max) => h('div', { class: 'jauge' },
+    h('span', { class: 'lab', text: lab }),
+    h('button', { class: 'btn small', type: 'button', 'aria-label': lab + ' moins un', onclick: () => { J[k] = Math.max(0, J[k] - 1); saveMe(); renderTab(); } }, '−'),
+    h('strong', { class: 'mono', text: J[k] + (max ? ' / ' + max : '') }),
+    h('button', { class: 'btn small', type: 'button', 'aria-label': lab + ' plus un', onclick: () => { J[k] = max ? Math.min(max, J[k] + 1) : J[k] + 1; saveMe(); renderTab(); } }, '+'),
+    J[k] === 0 && k !== 'etincelle' ? h('span', { class: 'badge out-echec', text: ZERO[k] }) : null);
+  const argent = h('input', { id: 'c-argent', class: 'field num', type: 'number', value: J.argent, onchange: e => { J.argent = Math.round(+e.target.value || 0); saveMe(); renderTab(); } });
+  return h('div', {},
+    h('h2', {}, 'Jauges'),
+    h('div', { class: 'jauges' },
+      row('sante', 'Santé'), row('moral', 'Moral'), row('temps', 'Temps libre (créneaux / sem.)'), row('etincelle', 'Étincelle', 5),
+      h('div', { class: 'jauge' }, h('label', { class: 'lab', for: 'c-argent' }, 'Argent ($ PPA)'), argent, J.argent < 0 ? h('span', { class: 'badge out-echec', text: 'Dettes : -1d6 Moral par mois' }) : null)),
+    h('button', { class: 'btn ghost small', type: 'button', onclick: () => { me.done = false; saveMe(true); renderTab(); } }, 'Revenir à la création'));
+}
+const ZERO = { sante: 'Hospitalisation', moral: 'Coup de blues', temps: 'Renoncer à une activité' };
+
+// ---------- Joueurs ----------
+function playersTab() {
+  if (!S.chars.length) return h('p', { class: 'muted card', text: 'Aucun joueur n\'a encore commencé sa fiche. Partagez le lien d\'invitation.' });
+  return h('div', { class: 'players' }, S.chars.map(({ uid: id, data }) => {
+    const d = R.derive(data);
+    const J = data.jauges;
+    return h('article', { class: 'card sheet' },
+      h('p', { class: 'eyebrow', text: (data.joueur || 'Joueur') + (S.party.mj_id === id ? ' · meneur' : '') + (id === S.uid ? ' · vous' : '') }),
+      h('h2', { text: data.nom || 'Personnage sans nom' }),
+      h('p', { class: 'muted', text: [d.naissance.sexe, d.age && d.age + ' ans', d.naissance.region, d.origine?.court, d.metier?.lab, d.reve && 'rêve : ' + d.reve.toLowerCase()].filter(Boolean).join(' · ') }),
+      data.notes ? h('p', { text: data.notes }) : null,
+      h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
+        h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' })))),
+      J ? h('p', { class: 'mono jline', text: `Santé ${J.sante} · Moral ${J.moral} · ${euros(J.argent)} · Temps ${J.temps} · Étincelle ${J.etincelle}` }) : h('p', { class: 'muted', text: 'Fiche en cours de création' }),
+    );
+  }));
+}
+
+// ---------- Meneur ----------
+function mjTab() {
+  if (!isMJ()) {
+    return h('section', { class: 'card' }, h('h2', {}, 'Meneur de jeu'),
+      h('p', { class: 'muted', text: 'Le meneur décrit les scènes, fixe la difficulté et tire les événements du mois.' }),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { await S.store.updateParty(S.code, { mj_id: S.uid }); toast('Vous êtes maintenant le meneur.'); } }, 'Prendre le rôle de meneur'));
+  }
+  const scene = h('textarea', { id: 'mj-scene', class: 'field', rows: 4, maxlength: 2000, placeholder: 'Ex. Lundi matin, 8 h 40. Le métro est bloqué et l\'entretien commence à 9 h.' }, S.party.scene || '');
+  const save = async () => { await S.store.updateParty(S.code, { scene: scene.value.trim() }); toast('Scène partagée avec la table.'); };
+  const setDD = async dd => { await S.store.updateParty(S.code, { dd }); };
+  let pour = '';
+  const target = h('select', { id: 'mj-pour', class: 'field', onchange: e => { pour = e.target.value; } },
+    h('option', { value: '' }, 'Toute la table'), S.chars.map(c => h('option', { value: c.data.nom || c.data.joueur || 'Joueur' }, c.data.nom || c.data.joueur || 'Joueur')));
+  return h('div', { class: 'mj' },
+    h('section', { class: 'card' }, h('h2', {}, 'Décrire la scène'),
+      h('label', { for: 'mj-scene', class: 'lab' }, 'Ce que voient les joueurs'), scene,
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Partager la scène')),
+    h('section', { class: 'card' }, h('h2', {}, 'Difficulté de l\'action'),
+      h('div', { class: 'dd-grid' }, R.DIFFICULTES.map(x => h('button', { type: 'button', class: 'dd-btn' + (S.party.dd === x.dd ? ' on' : ''), 'aria-pressed': String(S.party.dd === x.dd), onclick: () => setDD(x.dd) },
+        h('strong', { class: 'mono', text: x.dd }), h('span', { text: x.lab }))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Situations types'),
+      h('p', { class: 'muted', text: 'Un clic décrit la scène et fixe la difficulté.' }),
+      h('ul', { class: 'situations' }, R.SITUATIONS.map(s => h('li', {},
+        h('button', { type: 'button', class: 'sit', onclick: async () => { await S.store.updateParty(S.code, { scene: s.titre + '. Jet : ' + s.jet + '.', dd: s.dd }); toast('Scène et difficulté partagées.'); } },
+          h('strong', { text: s.titre }), h('span', { class: 'muted', text: `${s.jet} · DD ${s.dd}` })))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Événement du mois (d20)'),
+      h('label', { for: 'mj-pour', class: 'lab' }, 'Pour qui ?'), target,
+      h('div', { class: 'roll-row' }, diceControl('1d20', res => log({ kind: 'event', pour, dice: res.dice, res: R.EVENEMENTS[res.total], manual: res.manual }), { label: 'Lancer 1d20' }))),
+  );
+}
+
+// ---------- Démarrage ----------
+(async function boot() {
+  S.store = await openStore();
+  window.addEventListener('hashchange', route);
+  route();
+})();
