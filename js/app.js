@@ -238,7 +238,7 @@ function renderHeader() {
   put(el, 
     h('a', { href: '#', class: 'brand', text: 'Vies Ordinaires' }),
     h('div', { class: 'party-id' }, h('strong', { text: S.party.name }), h('span', { class: 'ticket mono', text: S.code }),
-      S.party.annee ? h('span', { class: 'tag', text: 'Naissance en ' + S.party.annee }) : null,
+      S.party.annee ? h('span', { class: 'tag', text: 'Naissance en ' + S.party.annee + (R.generation(S.party.annee) ? ' · ' + R.generation(S.party.annee).nom : '') }) : null,
       S.party.solo ? h('span', { class: 'tag', text: 'Solo' }) : null),
     S.party.solo ? null : h('button', { class: 'btn small', type: 'button', onclick: copy }, 'Copier le lien d\'invitation'),
     h('div', { class: 'segmented', role: 'group', 'aria-label': 'Façon de lancer les dés' }, modeBtn('num', 'Dés numériques'), modeBtn('reel', 'Mes vrais dés')),
@@ -555,7 +555,7 @@ function summaryCard(me, d) {
   return h('section', { class: 'card sheet' },
     h('p', { class: 'eyebrow', text: 'Fiche' }),
     h('h2', { text: me.nom || 'Personnage sans nom' }),
-    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
+    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, R.generation(S.party?.annee)?.nom, d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
     h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
       h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
       h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),
@@ -704,9 +704,11 @@ function partieTab() {
   return h('div', { class: 'mj' },
     h('section', { class: 'card' }, h('h2', {}, 'Année de naissance'),
       h('p', { class: 'mono', style: 'font-size:2rem;font-weight:700;margin:.25rem 0', text: S.party.annee ?? '…' }),
+      R.generation(S.party.annee) ? h('p', { class: 'jline' }, h('strong', { text: R.generation(S.party.annee).nom }), h('span', { class: 'muted', text: ` · nés entre ${R.generation(S.party.annee).de} et ${R.generation(S.party.annee).a}` })) : null,
       h('p', { class: 'muted', text: solo
         ? `Tirée automatiquement à la création de la partie, entre ${R.ANNEE_MIN} et ${R.anneeMax()}. Partie solo : cette année n'appartient qu'à votre personnage.`
-        : `Tirée automatiquement à la création de la partie, entre ${R.ANNEE_MIN} et ${R.anneeMax()}. Tous les personnages de la partie naissent cette année-là.` })),
+        : `Tirée automatiquement à la création de la partie, entre ${R.ANNEE_MIN} et ${R.anneeMax()}. Tous les personnages de la partie naissent cette année-là.` }),
+      h('p', { class: 'muted', text: 'Générations selon le Pew Research Center (Alpha et Bêta : McCrindle). Ces étiquettes viennent des États-Unis et de l\'Occident.' })),
     h('section', { class: 'card' }, h('h2', {}, 'Longueur de la partie'),
       h('p', { class: 'muted', text: solo ? 'Elle s\'applique dès le prochain chapitre.' : 'N\'importe quel joueur peut la changer, d\'un commun accord. Elle s\'applique dès le prochain chapitre.' }),
       h('div', { class: 'dd-grid' }, Object.entries(R.LONGUEURS).map(([k, L]) => {

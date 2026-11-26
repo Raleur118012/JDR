@@ -347,6 +347,21 @@ export function tirerAnnee() {
   return ANNEE_MIN + (a[0] % n);
 }
 export const anneeA = (annee, age) => (annee ? annee + (age || 0) : null);
+
+// Générations (bornes du Pew Research Center ; Alpha et Bêta selon McCrindle, prolongeant Pew).
+// Ce sont des repères nés aux États-Unis et en Occident, utilisés partout dans le jeu.
+export const GENERATIONS = [
+  { de: 1883, a: 1900, nom: 'Génération perdue' },
+  { de: 1901, a: 1927, nom: 'Plus grande génération' },
+  { de: 1928, a: 1945, nom: 'Génération silencieuse' },
+  { de: 1946, a: 1964, nom: 'Baby-boomers' },
+  { de: 1965, a: 1980, nom: 'Génération X' },
+  { de: 1981, a: 1996, nom: 'Millennials (génération Y)' },
+  { de: 1997, a: 2012, nom: 'Génération Z' },
+  { de: 2013, a: 2024, nom: 'Génération Alpha' },
+  { de: 2025, a: 2039, nom: 'Génération Bêta' },
+];
+export const generation = annee => GENERATIONS.find(g => annee >= g.de && annee <= g.a) || null;
 export const DUREE_CHAPITRE = 5; // années, partie normale
 // Trois longueurs de partie : seule la durée des chapitres de la vie adulte change.
 export const LONGUEURS = {
