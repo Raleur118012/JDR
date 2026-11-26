@@ -123,20 +123,85 @@ export function naissanceResult(key, n, ch) {
   return pick(t.t, n);
 }
 
-// Étapes de création, dans l'ordre. Chaque emplacement se tire avec `dice`.
+// ---------- Enfance : le milieu de naissance pèse sur chaque jet ----------
+// Modificateur de niveau de vie, ajouté aux jets d'enfance, de scolarité et d'études (valeur de jeu).
+export const NIV_MOD = { 'Extrême pauvreté': -3, 'Revenu modeste': 0, 'Confortable': 2, 'Aisé': 3 };
+
+// Mortalité avant 5 ans : un d100 inférieur ou égal au seuil = décès dans la petite enfance.
+// Seuils pour 100 naissances, d'après l'ONU (UN IGME 2025, données 2024) : pays à faible revenu 6,9 %,
+// revenu intermédiaire inférieur 4,4 %, supérieur environ 1,3 %, élevé 0,5 % (arrondi à 1, minimum d'un d100).
+export const SURVIE_ENFANT = { 'Extrême pauvreté': 7, 'Revenu modeste': 4, 'Confortable': 1, 'Aisé': 1 };
+
+// UNESCO (2024) : environ 10 % des enfants en âge du primaire et 31 % des jeunes en âge du lycée sont hors de l'école.
+export const SCOLARITE = [[2, { txt: 'Jamais scolarisé', etudes: -6 }], [6, { txt: 'Sortie de l\'école avant le lycée', etudes: -3 }], [20, { txt: 'Scolarité complète', etudes: 0 }]];
+
+const E = (txt, fx = {}) => ({ txt, ...fx });
+export const EVENEMENTS_ENFANCE = {
+  evPetite: [null,
+    E('Maladie grave : -1 FOR définitif', { carac: { FOR: -1 } }),
+    E('Malnutrition : -1 FOR, -1 ESP', { carac: { FOR: -1, ESP: -1 } }),
+    E('Perte d\'un parent : -1 SFR, le père ou la mère disparaît', { carac: { SFR: -1 }, perteParent: true }),
+    E('Exil ou déménagement forcé : -1 SFR, +1 INT', { carac: { SFR: -1, INT: 1 } }),
+    E('Parents séparés : lien avec un parent -1', { lienParent: -1 }),
+    E('Petite enfance sans histoire'), E('Petite enfance sans histoire'), E('Petite enfance sans histoire'), E('Petite enfance sans histoire'), E('Petite enfance sans histoire'),
+    E('Petite enfance sans histoire'), E('Petite enfance sans histoire'), E('Petite enfance sans histoire'), E('Petite enfance sans histoire'),
+    E('Grands-parents très présents : nouveau proche (lien 4)', { proche: { nom: 'Grand-parent', type: 'famille', lien: 4 } }),
+    E('Éveil précoce : +1 ESP', { carac: { ESP: 1 } }),
+    E('Famille unie : liens avec les parents +1', { lienParent: 1 }),
+    E('Enfant très actif : +1 FOR', { carac: { FOR: 1 } }),
+    E('Élevé dans deux langues : compétence Langue étrangère', { comp: 'Langue étrangère' }),
+    E('Environnement très stimulant : +1 à une caractéristique au choix', { choix: true }),
+  ],
+  evEnfance: [null,
+    E('Travail des enfants : +1 FOR, -2 aux études', { carac: { FOR: 1 }, etudes: -2 }),
+    E('Harcèlement à l\'école : -1 CHA', { carac: { CHA: -1 } }),
+    E('Accident : -1 ADR définitif', { carac: { ADR: -1 } }),
+    E('La pauvreté du foyer s\'aggrave : -2 aux études', { etudes: -2 }),
+    E('Conflit familial grave : liens avec les parents -1', { lienParent: -1 }),
+    E('Enfance sans histoire'), E('Enfance sans histoire'), E('Enfance sans histoire'), E('Enfance sans histoire'), E('Enfance sans histoire'),
+    E('Enfance sans histoire'), E('Enfance sans histoire'), E('Enfance sans histoire'), E('Enfance sans histoire'),
+    E('Meilleur ami d\'enfance : nouveau proche (lien 4)', { proche: { nom: 'Ami d\'enfance', type: 'social', lien: 4 } }),
+    E('Enseignant marquant : +2 aux études', { etudes: 2 }),
+    E('Club de sport : +1 ADR', { carac: { ADR: 1 } }),
+    E('Talent repéré : compétence Musique', { comp: 'Musique' }),
+    E('Voyage marquant : +1 INT', { carac: { INT: 1 } }),
+    E('Bourse ou école d\'excellence : +4 aux études', { etudes: 4 }),
+  ],
+  evAdo: [null,
+    E('Parent à 16 ans : un enfant (lien 3), -4 aux études', { proche: { nom: 'Enfant', type: 'famille', lien: 3 }, etudes: -4 }),
+    E('Décrochage scolaire : -4 aux études', { etudes: -4 }),
+    E('Ennuis avec la police : -1 SFR, réputation entachée', { carac: { SFR: -1 } }),
+    E('Dépression : -1 SFR, -1 CHA', { carac: { SFR: -1, CHA: -1 } }),
+    E('Petit boulot imposé : compétence Débrouille, -2 aux études', { comp: 'Débrouille', etudes: -2 }),
+    E('Adolescence ordinaire'), E('Adolescence ordinaire'), E('Adolescence ordinaire'), E('Adolescence ordinaire'), E('Adolescence ordinaire'),
+    E('Adolescence ordinaire'), E('Adolescence ordinaire'), E('Adolescence ordinaire'), E('Adolescence ordinaire'),
+    E('Premier amour : nouveau proche (lien 3)', { proche: { nom: 'Premier amour', type: 'social', lien: 3 } }),
+    E('Engagement associatif : +1 CHA', { carac: { CHA: 1 } }),
+    E('Passion trouvée : compétence Sport', { comp: 'Sport' }),
+    E('Excellent élève : +3 aux études', { etudes: 3 }),
+    E('Un mentor : +2 aux études, compétence Leadership', { etudes: 2, comp: 'Leadership' }),
+    E('Révélation : +1 à une caractéristique au choix', { choix: true }),
+  ],
+};
+export const EVENT_KEYS = Object.keys(EVENEMENTS_ENFANCE);
+// Résultat effectif d'un jet modifié par le niveau de vie, borné à 1–20.
+export const clamp20 = n => Math.max(1, Math.min(20, n));
+
+// Étapes de vie, dans l'ordre : chaque étape se débloque quand la précédente est tirée.
+const app = k => ({ key: k, lab: APPARENCE[k].lab, dice: APPARENCE[k].dice });
 export const STEPS = [
-  { titre: 'Naissance', aide: 'Probabilités mondiales réelles : sur un d20 une face vaut 5 %, sur un d100 une face vaut 1 % (100 = « 00 »). Tirez le sexe avant le daltonisme.',
-    slots: Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice })) },
-  { titre: 'Caractéristiques', aide: 'Lancez 3d6 pour chacune. Le total donne un modificateur ajouté aux jets de d20.',
-    slots: CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6' })) },
-  { titre: 'Patrimoine', aide: 'Le niveau de vie de naissance donne un bonus et fixe l\'épargne de départ, en dollars internationaux (PPA).',
-    slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' }] },
-  { titre: 'Apparence', aide: 'Un jet par ligne ; décrivez librement le reste.',
-    slots: Object.entries(APPARENCE).map(([key, a]) => ({ key, lab: a.lab, dice: a.dice })) },
-  { titre: 'Études et métier', aide: 'Études : 1d20 + modificateur d\'Esprit.',
-    slots: [{ key: 'etudes', lab: 'Études (1d20 + ESP)', dice: '1d20' }, { key: 'metier', lab: 'Famille de métier', dice: '1d12' }] },
-  { titre: 'Personnalité et rêve', aide: 'Une qualité, un défaut et un rêve, moteur du personnage.',
-    slots: [{ key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d6' }] },
+  { id: 'naissance', titre: 'Naissance', age: 0, aide: 'Probabilités mondiales réelles : sur un d20 une face vaut 5 %, sur un d100 une face vaut 1 % (100 = « 00 »). Les 3d6 de caractéristiques sont le potentiel de départ ; l\'enfance les fera bouger. Tirez le sexe avant le daltonisme.',
+    slots: [...Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice })),
+      ...CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6' }))] },
+  { id: 'petite', titre: 'Petite enfance (0 à 5 ans)', age: 5, aide: 'Le jet de survie se fait au d100 selon le niveau de vie. L\'événement se lance au d20, plus le modificateur de niveau de vie.',
+    slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, event: true }] },
+  { id: 'enfance', titre: 'Enfance (6 à 11 ans)', age: 11, aide: 'Scolarité et événement : d20 plus le modificateur de niveau de vie.',
+    slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, event: true }] },
+  { id: 'ado', titre: 'Adolescence (12 à 17 ans)', age: 17, aide: 'Le corps et le caractère se fixent. Le niveau d\'études final se tire en dernier : 1d20 + ESP + niveau de vie + scolarité + événements.',
+    slots: [app('taille'), app('silhouette'), app('cheveux'), app('style'), app('signe'), { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d6' },
+      { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, event: true }, { key: 'etudes', lab: 'Niveau d\'études atteint', dice: '1d20' }] },
+  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Le métier se tire, puis choisissez 3 compétences.',
+    slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' }, { key: 'metier', lab: 'Famille de métier', dice: '1d12' }] },
 ];
 export const ALL_SLOTS = STEPS.flatMap(s => s.slots);
 
@@ -150,10 +215,21 @@ export function derive(ch) {
   d.origine = ori;
   const bonus = new Set(ori?.bonus || []);
   if (ori?.choix && ch.origineChoix && ori.choix.includes(ch.origineChoix)) bonus.add(ch.origineChoix);
+  d.nivMod = ori ? NIV_MOD[ori.court] : 0;
+  d.events = {};
+  const evCarac = {}; let evEtudes = 0;
+  for (const key of EVENT_KEYS) {
+    if (v(ch, key) == null) continue;
+    const eff = EVENEMENTS_ENFANCE[key][clamp20(v(ch, key) + d.nivMod)];
+    d.events[key] = eff;
+    for (const [k, x] of Object.entries(eff.carac || {})) evCarac[k] = (evCarac[k] || 0) + x;
+    if (eff.choix && ch.evChoix?.[key]) evCarac[ch.evChoix[key]] = (evCarac[ch.evChoix[key]] || 0) + 1;
+    evEtudes += eff.etudes || 0;
+  }
   for (const { k } of CARACS) {
     const base = v(ch, k);
     if (base == null) { d.caracs[k] = null; d.mods[k] = 0; continue; }
-    let t = base + (bonus.has(k) ? 1 : 0) - (ori?.malus?.includes(k) ? 1 : 0);
+    let t = base + (bonus.has(k) ? 1 : 0) - (ori?.malus?.includes(k) ? 1 : 0) + (evCarac[k] || 0);
     t = Math.max(3, Math.min(18, t));
     d.caracs[k] = t;
     d.mods[k] = modOf(t);
@@ -163,8 +239,11 @@ export function derive(ch) {
   d.age = ch.age ?? AGE_DEPART;
   d.apparence = {};
   for (const [k, a] of Object.entries(APPARENCE)) d.apparence[k] = v(ch, k) ? a.t[v(ch, k)] : null;
+  if (v(ch, 'scolarite') != null) d.scolarite = SCOLARITE.find(([max]) => clamp20(v(ch, 'scolarite') + d.nivMod) <= max)[1];
+  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes;
+  if (v(ch, 'survieEnfant') != null && ori) d.mortEnfant = v(ch, 'survieEnfant') <= SURVIE_ENFANT[ori.court];
   if (v(ch, 'etudes') != null && d.caracs.ESP != null) {
-    d.etudesScore = v(ch, 'etudes') + d.mods.ESP;
+    d.etudesScore = v(ch, 'etudes') + d.mods.ESP + d.etudesBonus;
     d.etudesIdx = etudesIndex(d.etudesScore);
     d.etudes = ETUDES[d.etudesIdx];
   }
@@ -180,9 +259,12 @@ export function derive(ch) {
   d.reve = v(ch, 'reve') ? REVES[v(ch, 'reve')] : null;
   d.naissance = {};
   for (const key of Object.keys(NAISSANCE)) d.naissance[key] = naissanceResult(key, v(ch, key), ch);
-  d.competences = [d.metier?.comp, ...(ch.comps || [])].filter(Boolean);
+  d.competences = [...new Set([d.metier?.comp, ...(ch.compsInnees || []), ...(ch.comps || [])].filter(Boolean))];
   d.besoinChoix = !!(ori?.choix && !ori.choix.includes(ch.origineChoix));
-  d.complet = ALL_SLOTS.every(s => v(ch, s.key) != null) && !d.besoinChoix && (ch.comps || []).length === 3;
+  d.besoinChoixEv = EVENT_KEYS.some(k => d.events[k]?.choix && !ch.evChoix?.[k]);
+  d.stageDone = STEPS.map(st => st.slots.every(sl => v(ch, sl.key) != null));
+  if (ch.age == null) d.age = STEPS.filter((st, i) => d.stageDone[i]).reduce((a, st) => Math.max(a, st.age), 0);
+  d.complet = d.stageDone.every(Boolean) && !d.besoinChoix && !d.besoinChoixEv && (ch.comps || []).length === 3 && !d.mortEnfant;
   return d;
 }
 
@@ -254,7 +336,20 @@ export const SITUATIONS = [
 
 // ---------- Vie entière : chapitres, vieillissement, mort ----------
 export const AGE_DEPART = 18;
-export const DUREE_CHAPITRE = 5; // années
+export const DUREE_CHAPITRE = 5; // années, partie normale
+// Trois longueurs de partie : seule la durée des chapitres de la vie adulte change.
+export const LONGUEURS = {
+  courte: { lab: 'Courte', ans: 10, scenes: '1 scène par joueur et par chapitre', idee: 'une vie en une soirée' },
+  normale: { lab: 'Normale', ans: 5, scenes: '2 à 3 scènes par joueur et par chapitre', idee: 'une vie en deux ou trois soirées' },
+  longue: { lab: 'Longue', ans: 2, scenes: '3 à 4 scènes par joueur et par chapitre', idee: 'une campagne au long cours' },
+};
+export const dureeChapitre = longueur => (LONGUEURS[longueur] || LONGUEURS.normale).ans;
+// Âges de contrôle de survie franchis entre deux âges : tous les 5 ans dès 50 ans, quelle que soit la longueur.
+export function controlesSurvie(avant, apres) {
+  const out = [];
+  for (let a = Math.ceil((avant + 1) / 5) * 5; a <= apres; a += 5) if (a >= 50) out.push(a);
+  return out;
+}
 export const TAUX_EPARGNE = 0.1; // part du revenu mise de côté (valeur de jeu)
 
 // Jet de survie en fin de chapitre à partir de 50 ans : 1d20 + mod FOR >= DD.
@@ -270,8 +365,8 @@ export function survieDD(age, niveauCourt) {
   return dd;
 }
 
-export function epargneChapitre(revenuJour) {
-  return Math.round(revenuJour * 365 * DUREE_CHAPITRE * TAUX_EPARGNE);
+export function epargneChapitre(revenuJour, ans = DUREE_CHAPITRE) {
+  return Math.round(revenuJour * 365 * ans * TAUX_EPARGNE);
 }
 
 // ---------- Note de fin de vie : réussite dans la société mondialisée (/100) ----------

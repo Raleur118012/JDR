@@ -137,14 +137,16 @@ function renderLobby() {
   document.title = 'Vies Ordinaires';
   const app = document.getElementById('app');
   const pseudo = h('input', { id: 'pseudo', class: 'field', maxlength: 40, placeholder: 'Ex. Raf', value: pref.get('pseudo', '') });
-  const nomPartie = h('input', { id: 'nom-partie', class: 'field', maxlength: 80, placeholder: 'Ex. La première année en coloc' });
+  const nomPartie = h('input', { id: 'nom-partie', class: 'field', maxlength: 80, placeholder: 'Ex. Les vies de la bande' });
+  const longueur = h('select', { id: 'longueur', class: 'field' }, Object.entries(R.LONGUEURS).map(([k, L]) =>
+    h('option', { value: k, selected: k === 'normale' }, `${L.lab} : chapitres de ${L.ans} ans, ${L.idee}`)));
   const code = h('input', { id: 'code', class: 'field mono', maxlength: 200, placeholder: 'Code à 6 caractères ou lien' });
   const create = async e => {
     e.preventDefault();
     if (!pseudo.value.trim()) { toast('Choisissez un pseudo.'); pseudo.focus(); return; }
     pref.set('pseudo', pseudo.value.trim());
     try {
-      const c = await S.store.createParty({ name: nomPartie.value.trim() || 'Partie sans nom', mjId: S.uid });
+      const c = await S.store.createParty({ name: nomPartie.value.trim() || 'Partie sans nom', mjId: S.uid, longueur: longueur.value });
       location.hash = 'p-' + c;
     } catch (err) { console.error(err); toast('Impossible de créer la partie pour le moment.'); }
   };
@@ -174,6 +176,7 @@ function renderLobby() {
           h('h2', {}, 'Créer une partie'),
           h('p', { class: 'muted', text: 'Vous serez le meneur de jeu. Partagez ensuite le lien aux joueurs.' }),
           h('label', { for: 'nom-partie', class: 'lab' }, 'Nom de la partie'), nomPartie,
+          h('label', { for: 'longueur', class: 'lab' }, 'Longueur de la partie'), longueur,
           h('button', { class: 'btn primary', type: 'submit' }, 'Créer la partie')),
         h('form', { class: 'card', onsubmit: join },
           h('h2', {}, 'Rejoindre une partie'),
@@ -397,6 +400,7 @@ function charTab() {
     const reroll = me.pendingReroll === slot.key;
     me.rolls[slot.key] = { v: res.total, dice: res.dice, manual: res.manual };
     if (reroll) { me.rerollUsed = true; delete me.pendingReroll; }
+    applySideEffects(me, slot);
     saveMe(true);
     rerender();
     const nd = R.derive(me);
@@ -414,31 +418,42 @@ function charTab() {
         h('textarea', { id: 'c-metier', class: 'field', rows: 2, maxlength: 600, placeholder: 'Ex. vendeur dans une boutique de vélos, toujours en retard le lundi', onchange: e => { me.notes = e.target.value; saveMe(); } }, me.notes || ''))),
   );
 
-  const steps = R.STEPS.map((step, i) => h('section', { class: 'card step' },
-    h('h2', {}, h('span', { class: 'step-n mono', text: i + 1 }), step.titre),
-    h('p', { class: 'muted', text: step.aide }),
-    h('ul', { class: 'slots' }, step.slots.map(slot => {
-      const r = me.rolls[slot.key];
-      return h('li', { class: 'slot' },
-        h('span', { class: 'slot-lab' }, slot.lab, h('span', { class: 'muted mono', text: ' ' + slot.dice })),
-        r ? h('span', { class: 'slot-res' }, chips(r.dice || [r.v]), h('strong', { text: describeSlot(slot.key, d) || '' }))
-          : h('span', { class: 'slot-res' }, diceControl(slot.dice, res => setRoll(slot, res), { label: 'Lancer ' + slot.dice })),
-        r && !me.rerollUsed && !me.pendingReroll ? h('button', { class: 'btn ghost small', type: 'button', title: 'Une seule relance pendant toute la création', onclick: () => {
-          delete me.rolls[slot.key]; me.pendingReroll = slot.key; rerender();
-        } }, 'Relancer (joker)') : null,
-        !r && me.pendingReroll === slot.key ? h('span', { class: 'tag', text: 'joker' }) : null,
-      );
-    })),
-    step.titre === 'Patrimoine' && d.origine?.choix ? h('div', {},
-      h('label', { for: 'c-choix', class: 'lab' }, 'Bonus +1 au choix'),
-      h('select', { id: 'c-choix', class: 'field', onchange: e => { me.origineChoix = e.target.value; saveMe(true); rerender(); } },
-        h('option', { value: '' }, 'Choisir…'), d.origine.choix.map(k => h('option', { value: k, selected: me.origineChoix === k }, k)))) : null,
-  ));
+  const firstOpen = d.stageDone.findIndex(x => !x);
+  const steps = R.STEPS.map((step, i) => {
+    const locked = (firstOpen !== -1 && i > firstOpen) || (d.mortEnfant && i > 1);
+    return h('section', { class: 'card step' + (locked ? ' locked' : '') },
+      h('h2', {}, h('span', { class: 'step-n mono', text: i + 1 }), step.titre),
+      h('p', { class: 'muted', text: locked ? (d.mortEnfant ? 'La vie s\'est arrêtée avant cette étape.' : 'Se débloque quand l\'étape précédente est entièrement tirée.') : step.aide }),
+      locked ? null : h('ul', { class: 'slots' }, step.slots.map(slot => {
+        const r = me.rolls[slot.key];
+        const mod = slot.niv && d.nivMod ? h('span', { class: 'tag', text: `${R.fmtMod(d.nivMod)} niveau de vie` }) : null;
+        const canJoker = r && !slot.event && !slot.noJoker && !me.rerollUsed && !me.pendingReroll && !d.mortEnfant;
+        return h('li', { class: 'slot' },
+          h('span', { class: 'slot-lab' }, slot.lab, h('span', { class: 'muted mono', text: ' ' + slot.dice })),
+          r ? h('span', { class: 'slot-res' }, chips(r.dice || [r.v]), mod, h('strong', { text: describeSlot(slot.key, d) || '' }))
+            : h('span', { class: 'slot-res' }, mod, diceControl(slot.dice, res => setRoll(slot, res), { label: 'Lancer ' + slot.dice })),
+          canJoker ? h('button', { class: 'btn ghost small', type: 'button', title: 'Une seule relance pendant toute la création (pas sur les événements)', onclick: () => {
+            delete me.rolls[slot.key]; me.pendingReroll = slot.key; rerender();
+          } }, 'Relancer (joker)') : null,
+          !r && me.pendingReroll === slot.key ? h('span', { class: 'tag', text: 'joker' }) : null,
+          r && slot.event && d.events[slot.key]?.choix ? h('span', {},
+            h('label', { class: 'sr', for: 'ev-' + slot.key }, 'Caractéristique choisie'),
+            h('select', { id: 'ev-' + slot.key, class: 'field', onchange: e => { (me.evChoix ||= {})[slot.key] = e.target.value; saveMe(true); rerender(); } },
+              h('option', { value: '' }, '+1 à…'), R.CARACS.map(c => h('option', { value: c.k, selected: me.evChoix?.[slot.key] === c.k }, c.k)))) : null,
+        );
+      })),
+      !locked && step.id === 'naissance' && d.origine?.choix ? h('div', {},
+        h('label', { for: 'c-choix', class: 'lab' }, 'Bonus du niveau de vie : +1 au choix'),
+        h('select', { id: 'c-choix', class: 'field', onchange: e => { me.origineChoix = e.target.value; saveMe(true); rerender(); } },
+          h('option', { value: '' }, 'Choisir…'), d.origine.choix.map(k => h('option', { value: k, selected: me.origineChoix === k }, k)))) : null,
+      !locked && step.id === 'adulte' && d.stageDone[i] ? compsBlock() : null,
+    );
+  });
 
-  const compsCard = h('section', { class: 'card' },
-    h('h2', {}, 'Compétences'),
-    h('p', { class: 'muted', text: `Celle de votre métier${d.metier ? ' (' + d.metier.comp + ')' : ''}, plus 3 au choix. Chacune ajoute +3 au jet quand elle s'applique.` }),
-    h('div', { class: 'comp-grid' }, R.COMPETENCES.filter(c => c !== d.metier?.comp).map(c => {
+  function compsBlock() { return h('div', { class: 'comps' },
+    h('h3', {}, 'Compétences'),
+    h('p', { class: 'muted', text: `Celle de votre métier${d.metier ? ' (' + d.metier.comp + ')' : ''}${(me.compsInnees || []).length ? ', celles acquises dans l\'enfance (' + me.compsInnees.join(', ') + ')' : ''}, plus 3 au choix. Chacune ajoute +3 au jet quand elle s'applique.` }),
+    h('div', { class: 'comp-grid' }, R.COMPETENCES.filter(c => c !== d.metier?.comp && !(me.compsInnees || []).includes(c)).map(c => {
       const on = me.comps.includes(c);
       return h('label', { class: 'check' + (on ? ' on' : '') },
         h('input', { type: 'checkbox', checked: on, disabled: !on && me.comps.length >= 3, onchange: e => {
@@ -447,18 +462,37 @@ function charTab() {
         } }), c);
     })),
     h('p', { class: 'muted', text: `${me.comps.length} / 3 choisies` }),
-  );
+  ); }
 
   const finish = h('section', { class: 'card' },
     me.done ? sheetLive(me, d) : h('div', {},
-      h('h2', {}, 'Valider la fiche'),
-      h('p', { class: 'muted', text: d.complet ? 'Tout est tiré. Validez pour calculer vos jauges de départ (Santé, Moral, Argent, Temps, Étincelle).' : 'Il reste des jets, le bonus d\'origine ou des compétences à choisir.' }),
+      h('h2', {}, 'Vie adulte'),
+      h('p', { class: 'muted', text: d.complet ? 'Votre personnage a 18 ans. Validez pour calculer ses jauges et commencer sa vie adulte.' : d.mortEnfant ? 'Ce personnage n\'a pas survécu à la petite enfance. Vous pouvez en créer un autre.' : `Étape en cours : ${R.STEPS[Math.max(0, d.stageDone.findIndex(x => !x))]?.titre || 'compétences et choix'}. Il reste des jets ou des choix à faire.` }),
       h('button', { class: 'btn primary', type: 'button', disabled: !d.complet, onclick: () => {
-        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; me.age ??= R.AGE_DEPART; me.revenuJour ??= d.revenuJour; me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, d.revenuJour || 0); me.proches ||= []; me.reputation ??= 0; saveMe(true); rerender();
+        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; me.age = R.AGE_DEPART; me.revenuJour ??= d.revenuJour; me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, d.revenuJour || 0); me.proches ||= []; me.reputation ??= 0; saveMe(true); rerender();
         toast('Fiche validée.');
       } }, 'Valider mon personnage')));
 
-  return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, me.done ? lifeCard(me, d) : null, steps, compsCard);
+  return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, (me.done || me.mort) ? lifeCard(me, d) : null, steps);
+}
+
+// Effets qui modifient la fiche au moment du jet : parents, proches, compétences, décès précoce.
+function applySideEffects(me, slot) {
+  const d = R.derive(me);
+  me.proches ||= [];
+  if (d.stageDone[0] && !me.parentsAjoutes) {
+    me.proches.push({ nom: 'Mère', type: 'famille', lien: 3 }, { nom: 'Père', type: 'famille', lien: 3 });
+    me.parentsAjoutes = true;
+  }
+  if (slot.key === 'survieEnfant' && d.mortEnfant) me.mort = { age: Math.floor(Math.random() * 5) };
+  const eff = slot.event ? d.events[slot.key] : null;
+  if (!eff) return;
+  if (eff.proche) me.proches.push({ ...eff.proche });
+  if (eff.comp) me.compsInnees = [...new Set([...(me.compsInnees || []), eff.comp])];
+  const parents = me.proches.filter(p => p.nom === 'Mère' || p.nom === 'Père');
+  if (eff.lienParent) parents.forEach(p => { p.lien = Math.max(0, Math.min(5, p.lien + eff.lienParent)); });
+  if (eff.perteParent && parents.length) me.proches.splice(me.proches.indexOf(parents[Math.floor(Math.random() * parents.length)]), 1);
+  me.comps = (me.comps || []).filter(c => !(me.compsInnees || []).includes(c));
 }
 
 function describeSlot(key, d) {
@@ -468,11 +502,14 @@ function describeSlot(key, d) {
     case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
     case 'age': return d.age ? d.age + ' ans' : '';
     case 'famille': return d.famille || '';
-    case 'etudes': return d.etudes ? `${d.etudes} (score ${d.etudesScore})` : 'tirez d\'abord l\'Esprit';
+    case 'etudes': return d.etudes ? `${d.etudes} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours)` : '';
     case 'metier': return d.metier ? d.metier.lab : '';
     case 'qualite': return d.qualite || '';
     case 'defaut': return d.defaut || '';
     case 'reve': return d.reve || '';
+    case 'survieEnfant': return d.mortEnfant == null ? 'tirez d\'abord le niveau de vie' : d.mortEnfant ? 'Décès dans la petite enfance' : 'Survit';
+    case 'scolarite': return d.scolarite?.txt || '';
+    case 'evPetite': case 'evEnfance': case 'evAdo': return d.events[key]?.txt || '';
     case 'daltonisme': return d.naissance.daltonisme || 'tirez d\'abord le sexe';
     default: return d.apparence?.[key] || '';
   }
@@ -548,34 +585,39 @@ function lifeCard(me, d) {
       [0, 1, 2, 3, 4, 5].map(n => h('option', { value: n, selected: (+p.lien || 0) === n }, 'Lien ' + n))),
     h('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Retirer ce proche', onclick: () => { proches.splice(i, 1); redo(); } }, 'Retirer'));
 
+  const ans = R.dureeChapitre(S.party?.longueur);
   const finChapitre = async () => {
-    const gain = R.epargneChapitre(me.revenuJour || 0);
-    me.age = (me.age ?? R.AGE_DEPART) + R.DUREE_CHAPITRE;
+    const gain = R.epargneChapitre(me.revenuJour || 0, ans);
+    const avant = me.age ?? R.AGE_DEPART;
+    me.age = avant + ans;
     me.jauges.argent += gain;
-    const dd = R.survieDD(me.age, niveau);
-    if (dd != null) me.survie = { dd };
+    const ctrl = R.controlesSurvie(avant, me.age);
+    if (ctrl.length) me.survie = { ages: ctrl, depuis: avant };
     saveMe(true); renderTab();
     await log({ kind: 'chapitre', text: `${me.nom || 'Le personnage'} passe à ${me.age} ans et met ${gain.toLocaleString('fr-FR')} $ de côté.` });
   };
-  const survie = me.survie ? h('div', { class: 'result out-prix' },
-    h('div', { class: 'result-num mono', text: me.survie.dd }),
-    h('div', {}, h('strong', { text: 'Jet de survie' }),
-      h('p', { text: `1d20 ${R.fmtMod(d.mods.FOR)} (Forme) contre DD ${me.survie.dd}. Un 1 naturel est fatal, un 20 sauve toujours.` }),
+  const ageCtrl = me.survie?.ages?.[0];
+  const ddCtrl = ageCtrl != null ? R.survieDD(ageCtrl, niveau) : null;
+  const survie = me.survie && ageCtrl != null ? h('div', { class: 'result out-prix' },
+    h('div', { class: 'result-num mono', text: ddCtrl }),
+    h('div', {}, h('strong', { text: `Jet de survie à ${ageCtrl} ans` + (me.survie.ages.length > 1 ? ` (encore ${me.survie.ages.length - 1} ensuite)` : '') }),
+      h('p', { text: `1d20 ${R.fmtMod(d.mods.FOR)} (Forme) contre DD ${ddCtrl}. Un 1 naturel est fatal, un 20 sauve toujours.` }),
       diceControl('1d20', async res => {
         const nat = res.total, tot = nat + d.mods.FOR;
-        const vit = nat === 20 || (nat !== 1 && tot >= me.survie.dd);
-        const dd = me.survie.dd; delete me.survie;
-        if (!vit) me.mort = { age: me.age - 1 - Math.floor(Math.random() * (R.DUREE_CHAPITRE - 1)) };
+        const vit = nat === 20 || (nat !== 1 && tot >= ddCtrl);
+        const prev = Math.max(me.survie.depuis, ageCtrl - 5);
+        if (vit) { me.survie.ages.shift(); if (!me.survie.ages.length) delete me.survie; }
+        else { me.mort = { age: prev + 1 + Math.floor(Math.random() * (ageCtrl - prev)) }; delete me.survie; }
         saveMe(true); renderTab();
         const n = R.noteDeVie(me);
-        await log(vit ? { kind: 'survie', dice: res.dice, text: `survit (${tot} contre DD ${dd}).`, manual: res.manual }
+        await log(vit ? { kind: 'survie', dice: res.dice, text: `survit à ${ageCtrl} ans (${tot} contre DD ${ddCtrl}).`, manual: res.manual }
           : { kind: 'deces', dice: res.dice, text: `meurt à ${me.mort.age} ans. Note de vie : ${n.total} / 100.`, manual: res.manual });
       }, { label: 'Lancer le jet de survie' }))) : null;
 
   return h('section', { class: 'card life' },
     h('p', { class: 'eyebrow', text: 'Ma vie' }),
     h('h2', { text: `${me.age ?? R.AGE_DEPART} ans` }),
-    h('p', { class: 'muted', text: `Chaque chapitre dure ${R.DUREE_CHAPITRE} ans. À la fin, l'âge avance, ${Math.round(R.TAUX_EPARGNE * 100)} % du revenu s'ajoute au patrimoine et, dès 50 ans, on lance un jet de survie.` }),
+    h('p', { class: 'muted', text: `Partie ${(R.LONGUEURS[S.party?.longueur] || R.LONGUEURS.normale).lab.toLowerCase()} : chaque chapitre dure ${ans} ans. À la fin, l'âge avance, ${Math.round(R.TAUX_EPARGNE * 100)} % du revenu s'ajoute au patrimoine et, dès 50 ans, un jet de survie a lieu tous les 5 ans.` }),
     h('div', { class: 'jauge' }, h('label', { class: 'lab', for: 'v-revenu' }, 'Revenu actuel ($ PPA / jour)'), revenu, h('span', { class: 'muted', text: `meilleur : ${me.meilleurRevenu ?? 0} $` })),
     h('div', { class: 'jauge' }, h('span', { class: 'lab', text: 'Réputation (0 à 5)' }),
       h('button', { class: 'btn small', type: 'button', 'aria-label': 'Réputation moins un', onclick: () => { me.reputation = Math.max(0, (me.reputation || 0) - 1); redo(); } }, '−'),
@@ -589,7 +631,7 @@ function lifeCard(me, d) {
     h('h3', { text: 'Note si la vie s\'arrêtait aujourd\'hui' }),
     noteBlock(me),
     survie,
-    h('button', { class: 'btn primary', type: 'button', disabled: !!me.survie, onclick: finChapitre }, `Terminer le chapitre (+${R.DUREE_CHAPITRE} ans)`));
+    h('button', { class: 'btn primary', type: 'button', disabled: !!me.survie, onclick: finChapitre }, `Terminer le chapitre (+${ans} ans)`));
 }
 
 const ZERO = { sante: 'Hospitalisation', moral: 'Coup de blues', temps: 'Renoncer à une activité' };
@@ -630,6 +672,13 @@ function mjTab() {
     h('section', { class: 'card' }, h('h2', {}, 'Décrire la scène'),
       h('label', { for: 'mj-scene', class: 'lab' }, 'Ce que voient les joueurs'), scene,
       h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Partager la scène')),
+    h('section', { class: 'card' }, h('h2', {}, 'Longueur de la partie'),
+      h('p', { class: 'muted', text: 'Change la durée des chapitres de la vie adulte pour tous les joueurs, à partir du prochain chapitre.' }),
+      h('div', { class: 'dd-grid' }, Object.entries(R.LONGUEURS).map(([k, L]) => {
+        const on = (S.party.longueur || 'normale') === k;
+        return h('button', { type: 'button', class: 'dd-btn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: async () => { await S.store.updateParty(S.code, { longueur: k }); toast(`Partie ${L.lab.toLowerCase()} : chapitres de ${L.ans} ans.`); } },
+          h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${L.scenes}` }));
+      }))),
     h('section', { class: 'card' }, h('h2', {}, 'Difficulté de l\'action'),
       h('div', { class: 'dd-grid' }, R.DIFFICULTES.map(x => h('button', { type: 'button', class: 'dd-btn' + (S.party.dd === x.dd ? ' on' : ''), 'aria-pressed': String(S.party.dd === x.dd), onclick: () => setDD(x.dd) },
         h('strong', { class: 'mono', text: x.dd }), h('span', { text: x.lab }))))),

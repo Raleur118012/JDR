@@ -6,6 +6,7 @@ create table if not exists parties (
   code text primary key check (code ~ '^[a-z0-9]{6}$'),
   name text not null check (char_length(name) <= 80),
   mj_id text not null,
+  longueur text not null default 'normale' check (longueur in ('courte', 'normale', 'longue')),
   scene text not null default '' check (char_length(scene) <= 2000),
   dd int not null default 10 check (dd between 1 and 40),
   created_at timestamptz not null default now()
