@@ -107,7 +107,7 @@ textarea.field { resize: vertical; }
 .topbar { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .topbar-in { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; padding-block: .7rem; }
 .brand { font: 700 1.05rem var(--font-display); color: var(--ink); text-decoration: none; }
-.party-id { display: flex; gap: .5rem; align-items: center; min-width: 0; flex: 1; }
+.party-id { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; min-width: 0; flex: 1; }
 .party-id strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket { font-size: .8rem; border: 1px dashed var(--muted); border-radius: 5px; padding: .05rem .45rem; letter-spacing: .08em; }
 .tabs { display: flex; gap: .25rem; overflow-x: auto; padding-block: .8rem .2rem; }

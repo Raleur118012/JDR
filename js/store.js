@@ -31,9 +31,9 @@ function localStore() {
 
   return {
     mode: 'local',
-    async createParty({ name, mjId, longueur = 'normale' }) {
+    async createParty({ name, mjId, longueur = 'normale', annee = null, solo = false }) {
       const code = newCode();
-      write(code, { party: { code, name, mj_id: mjId, longueur, scene: '', dd: 10, created_at: new Date().toISOString() }, chars: {}, rolls: [] });
+      write(code, { party: { code, name, mj_id: mjId, longueur, annee, solo, scene: '', dd: 10, created_at: new Date().toISOString() }, chars: {}, rolls: [] });
       return code;
     },
     async loadParty(code) { return get(code)?.party || null; },
@@ -69,9 +69,9 @@ async function supabaseStore() {
 
   return {
     mode: 'supabase',
-    async createParty({ name, mjId, longueur = 'normale' }) {
+    async createParty({ name, mjId, longueur = 'normale', annee = null, solo = false }) {
       const code = newCode();
-      ok(await sb.from('parties').insert({ code, name, mj_id: mjId, longueur, scene: '', dd: 10 }));
+      ok(await sb.from('parties').insert({ code, name, mj_id: mjId, longueur, annee, solo, scene: '', dd: 10 }));
       return code;
     },
     async loadParty(code) {

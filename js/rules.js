@@ -336,6 +336,17 @@ export const SITUATIONS = [
 
 // ---------- Vie entière : chapitres, vieillissement, mort ----------
 export const AGE_DEPART = 18;
+
+// Année de naissance : tirée automatiquement à la création de la partie,
+// commune à tous les joueurs (ou propre au joueur en partie solo).
+export const ANNEE_MIN = 1900;
+export const anneeMax = () => new Date().getFullYear();
+export function tirerAnnee() {
+  const n = anneeMax() - ANNEE_MIN + 1;
+  const a = new Uint32Array(1); crypto.getRandomValues(a);
+  return ANNEE_MIN + (a[0] % n);
+}
+export const anneeA = (annee, age) => (annee ? annee + (age || 0) : null);
 export const DUREE_CHAPITRE = 5; // années, partie normale
 // Trois longueurs de partie : seule la durée des chapitres de la vie adulte change.
 export const LONGUEURS = {

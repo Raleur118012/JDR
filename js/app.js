@@ -139,13 +139,16 @@ function renderLobby() {
   const nomPartie = h('input', { id: 'nom-partie', class: 'field', maxlength: 80, placeholder: 'Ex. Les vies de la bande' });
   const longueur = h('select', { id: 'longueur', class: 'field' }, Object.entries(R.LONGUEURS).map(([k, L]) =>
     h('option', { value: k, selected: k === 'normale' }, `${L.lab} : chapitres de ${L.ans} ans, ${L.idee}`)));
+  const solo = h('select', { id: 'solo', class: 'field' },
+    h('option', { value: 'groupe', selected: true }, 'En groupe : une année de naissance commune, partagée par lien'),
+    h('option', { value: 'solo' }, 'Solo : une année de naissance rien que pour vous'));
   const code = h('input', { id: 'code', class: 'field mono', maxlength: 200, placeholder: 'Code à 6 caractères ou lien' });
   const create = async e => {
     e.preventDefault();
     if (!pseudo.value.trim()) { toast('Choisissez un pseudo.'); pseudo.focus(); return; }
     pref.set('pseudo', pseudo.value.trim());
     try {
-      const c = await S.store.createParty({ name: nomPartie.value.trim() || 'Partie sans nom', mjId: S.uid, longueur: longueur.value });
+      const c = await S.store.createParty({ name: nomPartie.value.trim() || (solo.value === 'solo' ? 'Ma vie' : 'Partie sans nom'), mjId: S.uid, longueur: longueur.value, annee: R.tirerAnnee(), solo: solo.value === 'solo' });
       location.hash = 'p-' + c;
     } catch (err) { console.error(err); toast('Impossible de créer la partie pour le moment.'); }
   };
@@ -161,7 +164,7 @@ function renderLobby() {
 
   put(app, 
     h('header', { class: 'lobby-hero' }, h('div', { class: 'wrap' },
-      h('p', { class: 'eyebrow', text: 'Jeu de rôle de la vie moderne · règles v0.2' }),
+      h('p', { class: 'eyebrow', text: 'Jeu de rôle de la vie moderne · règles v0.7' }),
       h('h1', {}, 'Vies Ordinaires'),
       h('p', { class: 'lede', text: 'Un loyer à payer, un entretien demain, un rêve à réaliser. Créez votre personnage aux dés et affrontez le quotidien, entre amis, autour d\'une table ou à distance.' }),
       h('div', { class: 'hero-dice', 'aria-hidden': 'true' }, ['d4', 'd6', 'd8', 'd10', 'd12', 'd20'].map(d => h('span', { class: 'die big', text: d }))),
@@ -173,7 +176,8 @@ function renderLobby() {
       h('div', { class: 'grid2' },
         h('form', { class: 'card', onsubmit: create },
           h('h2', {}, 'Créer une partie'),
-          h('p', { class: 'muted', text: 'Pas de meneur : tout le monde joue. Partagez ensuite le lien aux autres joueurs.' }),
+          h('p', { class: 'muted', text: `Pas de meneur : tout le monde joue. L'année de naissance est tirée automatiquement entre ${R.ANNEE_MIN} et ${R.anneeMax()}, la même pour tous les joueurs de la partie.` }),
+          h('label', { for: 'solo', class: 'lab' }, 'Type de partie'), solo,
           h('label', { for: 'nom-partie', class: 'lab' }, 'Nom de la partie'), nomPartie,
           h('label', { for: 'longueur', class: 'lab' }, 'Longueur de la partie'), longueur,
           h('button', { class: 'btn primary', type: 'submit' }, 'Créer la partie')),
@@ -204,7 +208,12 @@ function setStatus(msg) {
 
 function renderParty() {
   document.title = S.party.name + ' · Vies Ordinaires';
-  const tabs = [['table', 'Table'], ['perso', 'Mon personnage'], ['joueurs', 'Joueurs'], ['partie', 'Partie']];
+  // Partie créée avant la v0.7 : on tire l'année une fois pour tout le monde.
+  if (S.party.annee == null && !S.anneeDemandee) {
+    S.anneeDemandee = true;
+    S.store.updateParty(S.code, { annee: R.tirerAnnee() }).catch(e => console.error(e));
+  }
+  const tabs = [['table', 'Table'], ['perso', 'Mon personnage'], ...(S.party.solo ? [] : [['joueurs', 'Joueurs']]), ['partie', 'Partie']];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'table';
   put(document.getElementById('app'), 
     h('header', { class: 'topbar' }, h('div', { class: 'wrap topbar-in', id: 'header' })),
@@ -228,8 +237,10 @@ function renderHeader() {
     onclick: () => { S.mode = k; pref.set('mode', k); renderParty(); } }, lab);
   put(el, 
     h('a', { href: '#', class: 'brand', text: 'Vies Ordinaires' }),
-    h('div', { class: 'party-id' }, h('strong', { text: S.party.name }), h('span', { class: 'ticket mono', text: S.code })),
-    h('button', { class: 'btn small', type: 'button', onclick: copy }, 'Copier le lien d\'invitation'),
+    h('div', { class: 'party-id' }, h('strong', { text: S.party.name }), h('span', { class: 'ticket mono', text: S.code }),
+      S.party.annee ? h('span', { class: 'tag', text: 'Naissance en ' + S.party.annee }) : null,
+      S.party.solo ? h('span', { class: 'tag', text: 'Solo' }) : null),
+    S.party.solo ? null : h('button', { class: 'btn small', type: 'button', onclick: copy }, 'Copier le lien d\'invitation'),
     h('div', { class: 'segmented', role: 'group', 'aria-label': 'Façon de lancer les dés' }, modeBtn('num', 'Dés numériques'), modeBtn('reel', 'Mes vrais dés')),
   );
 }
@@ -282,7 +293,7 @@ function renderScene() {
     h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: `Ma situation · ${table.lab}` }),
       sit ? h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: sit.dd })) : null),
     sit ? h('p', { class: 'scene-text', text: sit.txt }) : h('p', { class: 'scene-text muted', text: 'Tirez une situation : la table choisit ce que la vie vous réserve, avec sa caractéristique et sa difficulté.' }),
-    sit ? h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. Le joueur à votre gauche raconte la scène et joue les autres personnages.` }) : null,
+    sit ? h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. ${S.party.solo ? 'Imaginez la scène et les autres personnages.' : 'Le joueur à votre gauche raconte la scène et joue les autres personnages.'}` }) : null,
     h('div', { class: 'roll-row' }, n < max ? tirer : null,
       h('span', { class: 'muted', text: `Situations ce chapitre : ${n} / ${max}` + (n >= max ? '. Terminez le chapitre dans « Mon personnage ».' : '') })),
   );
@@ -544,7 +555,7 @@ function summaryCard(me, d) {
   return h('section', { class: 'card sheet' },
     h('p', { class: 'eyebrow', text: 'Fiche' }),
     h('h2', { text: me.nom || 'Personnage sans nom' }),
-    h('p', { class: 'muted', text: [d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
+    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
     h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
       h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
       h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),
@@ -642,7 +653,7 @@ function lifeCard(me, d) {
 
   return h('section', { class: 'card life' },
     h('p', { class: 'eyebrow', text: 'Ma vie' }),
-    h('h2', { text: `${me.age ?? R.AGE_DEPART} ans` }),
+    h('h2', { text: `${me.age ?? R.AGE_DEPART} ans` + (S.party?.annee ? ` · en ${R.anneeA(S.party.annee, me.age ?? R.AGE_DEPART)}` : '') }),
     h('p', { class: 'muted', text: `Partie ${(R.LONGUEURS[S.party?.longueur] || R.LONGUEURS.normale).lab.toLowerCase()} : chaque chapitre dure ${ans} ans. À la fin, l'âge avance, ${Math.round(R.TAUX_EPARGNE * 100)} % du revenu s'ajoute au patrimoine et, dès 50 ans, un jet de survie a lieu tous les 5 ans.` }),
     h('div', { class: 'jauge' }, h('label', { class: 'lab', for: 'v-revenu' }, 'Revenu actuel ($ PPA / jour)'), revenu, h('span', { class: 'muted', text: `meilleur : ${me.meilleurRevenu ?? 0} $` })),
     h('div', { class: 'jauge' }, h('span', { class: 'lab', text: 'Réputation (0 à 5)' }),
@@ -689,15 +700,28 @@ function playersTab() {
 
 // ---------- Partie : réglages communs et aide de jeu (pas de meneur) ----------
 function partieTab() {
+  const solo = !!S.party.solo;
   return h('div', { class: 'mj' },
+    h('section', { class: 'card' }, h('h2', {}, 'Année de naissance'),
+      h('p', { class: 'mono', style: 'font-size:2rem;font-weight:700;margin:.25rem 0', text: S.party.annee ?? '…' }),
+      h('p', { class: 'muted', text: solo
+        ? `Tirée automatiquement à la création de la partie, entre ${R.ANNEE_MIN} et ${R.anneeMax()}. Partie solo : cette année n'appartient qu'à votre personnage.`
+        : `Tirée automatiquement à la création de la partie, entre ${R.ANNEE_MIN} et ${R.anneeMax()}. Tous les personnages de la partie naissent cette année-là.` })),
     h('section', { class: 'card' }, h('h2', {}, 'Longueur de la partie'),
-      h('p', { class: 'muted', text: 'N\'importe quel joueur peut la changer, d\'un commun accord. Elle s\'applique dès le prochain chapitre.' }),
+      h('p', { class: 'muted', text: solo ? 'Elle s\'applique dès le prochain chapitre.' : 'N\'importe quel joueur peut la changer, d\'un commun accord. Elle s\'applique dès le prochain chapitre.' }),
       h('div', { class: 'dd-grid' }, Object.entries(R.LONGUEURS).map(([k, L]) => {
         const on = (S.party.longueur || 'normale') === k;
         return h('button', { type: 'button', class: 'dd-btn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: async () => { await S.store.updateParty(S.code, { longueur: k }); toast(`Partie ${L.lab.toLowerCase()} : chapitres de ${L.ans} ans.`); } },
           h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${R.SCENES_MAX[k]} situation${R.SCENES_MAX[k] > 1 ? 's' : ''} max.` }));
       }))),
-    h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu sans meneur'),
+    solo ? h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu en solo'),
+      h('ol', { class: 'tour' },
+        h('li', { text: 'Tirez une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
+        h('li', { text: 'Imaginez la scène et décidez de ce que tente votre personnage.' }),
+        h('li', { text: 'Lancez le d20. Sur un 1 ou un 20, tirez la conséquence critique du domaine.' }),
+        h('li', { text: 'Racontez-vous le résultat et mettez la fiche à jour (jauges, proches, revenu).' }),
+        h('li', { text: 'Après vos situations, tirez l\'événement du chapitre puis terminez le chapitre.' })))
+    : h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu sans meneur'),
       h('ol', { class: 'tour' },
         h('li', { text: 'Chaque joueur tire une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
         h('li', { text: 'Le joueur à sa gauche raconte la scène et joue les autres personnages ; le joueur dit ce qu\'il tente.' }),
@@ -705,7 +729,7 @@ function partieTab() {
         h('li', { text: 'Le joueur à gauche raconte le résultat ; on met la fiche à jour (jauges, proches, revenu).' }),
         h('li', { text: 'Quand chacun a joué ses situations, chacun tire l\'événement du chapitre puis termine le chapitre.' }))),
     h('section', { class: 'card' }, h('h2', {}, 'Difficultés de référence'),
-      h('p', { class: 'muted', text: 'Pour une action hors situation, la table décide ensemble de la difficulté.' }),
+      h('p', { class: 'muted', text: solo ? 'Pour une action hors situation, choisissez honnêtement la difficulté.' : 'Pour une action hors situation, la table décide ensemble de la difficulté.' }),
       h('div', { class: 'dd-grid' }, R.DIFFICULTES.map(x => h('div', { class: 'dd-btn' }, h('strong', { class: 'mono', text: x.dd }), h('span', { text: x.lab }))))),
   );
 }

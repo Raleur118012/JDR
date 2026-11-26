@@ -9,8 +9,14 @@ create table if not exists parties (
   longueur text not null default 'normale' check (longueur in ('courte', 'normale', 'longue')),
   scene text not null default '' check (char_length(scene) <= 2000),
   dd int not null default 10 check (dd between 1 and 40),
+  annee int check (annee between 1900 and 2100),
+  solo boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+-- Pour une base créée avant la v0.7 :
+alter table parties add column if not exists annee int check (annee between 1900 and 2100);
+alter table parties add column if not exists solo boolean not null default false;
 
 create table if not exists characters (
   party_code text not null references parties(code) on delete cascade,
