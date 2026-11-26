@@ -384,3 +384,54 @@ export function noteDeVie(me) {
   const reve = me.reveAccompli ? 5 : 0;
   return { carriere, argent, famille, social, reve, total: Math.min(100, carriere + argent + famille + social + reve) };
 }
+
+// ---------- Sans meneur : situations tirées par chaque joueur (d20 selon l'âge) ----------
+const S_ = (txt, dom, carac, dd, comp) => ({ txt, dom, carac, dd, comp });
+export const SITUATIONS_VIE = {
+  jeune: { lab: 'Jeune adulte (18 à 39 ans)', t: [null,
+    S_('Entretien d\'embauche pour un meilleur poste', 'Travail', 'CHA', 14, 'métier'),
+    S_('Examen ou concours décisif', 'Démarches', 'ESP', 15),
+    S_('Trouver un logement correct', 'Argent', 'CHA', 13),
+    S_('Premier rendez-vous avec quelqu\'un qui compte', 'Relations', 'CHA', 12),
+    S_('Heures supplémentaires imposées pendant des semaines', 'Travail', 'SFR', 13),
+    S_('Fin de mois impossible à boucler', 'Argent', 'SFR', 14),
+    S_('Demander une augmentation', 'Travail', 'CHA', 16, 'Négociation'),
+    S_('Papiers, visa ou demande d\'aide à monter', 'Démarches', 'ESP', 14, 'Paperasse'),
+    S_('Partage des tâches qui tourne au conflit à la maison', 'Relations', 'SFR', 12),
+    S_('Accident de la route évité de justesse', 'Santé', 'ADR', 13, 'Conduite'),
+    S_('Lancer un projet personnel', 'Travail', 'INT', 15),
+    S_('Conflit avec un collègue', 'Travail', 'SFR', 13),
+    S_('Fête la veille d\'un jour important', 'Santé', 'SFR', 13),
+    S_('Arnaque en ligne bien ficelée', 'Argent', 'INT', 14, 'Informatique'),
+    S_('Devenir parent', 'Relations', 'SFR', 14),
+    S_('Épidémie ou mauvaise grippe', 'Santé', 'FOR', 12),
+    S_('Négocier un achat important', 'Argent', 'CHA', 14, 'Négociation'),
+    S_('Reprendre des études en travaillant', 'Démarches', 'ESP', 16),
+    S_('Un ami proche en détresse', 'Relations', 'INT', 12),
+    S_('Une occasion liée à votre rêve', 'Travail', 'CHA', 15),
+  ] },
+  mur: { lab: 'Âge mûr (40 ans et plus)', t: [null,
+    S_('Restructuration dans l\'entreprise', 'Travail', 'SFR', 15),
+    S_('Bilan de santé inquiétant', 'Santé', 'FOR', 14),
+    S_('Enfant ou neveu en pleine crise', 'Relations', 'CHA', 14),
+    S_('Parent âgé devenu dépendant', 'Relations', 'SFR', 14),
+    S_('Emprunt pour un logement', 'Argent', 'ESP', 15, 'Paperasse'),
+    S_('Reconversion professionnelle', 'Travail', 'ESP', 16),
+    S_('Crise de couple', 'Relations', 'CHA', 15),
+    S_('Poste de direction à décrocher', 'Travail', 'CHA', 16, 'Leadership'),
+    S_('Douleurs chroniques', 'Santé', 'FOR', 13, 'Sport'),
+    S_('Héritage disputé dans la famille', 'Argent', 'CHA', 14),
+    S_('Préparer ses vieux jours', 'Argent', 'ESP', 13),
+    S_('Litige avec un voisin', 'Démarches', 'SFR', 12),
+    S_('Nouvelle technologie imposée au travail', 'Travail', 'ESP', 14, 'Informatique'),
+    S_('Deuil d\'un proche', 'Relations', 'SFR', 13),
+    S_('Placement tentant mais risqué', 'Argent', 'INT', 15),
+    S_('Chute ou accident domestique', 'Santé', 'ADR', 12),
+    S_('Vieux amis perdus de vue', 'Relations', 'CHA', 12),
+    S_('Dossier de retraite ou de pension', 'Démarches', 'ESP', 14, 'Paperasse'),
+    S_('Devenir grand-parent', 'Relations', 'CHA', 11),
+    S_('Réaliser son rêve : maintenant ou jamais', 'Travail', 'CHA', 15),
+  ] },
+};
+export const tableSituations = age => (age >= 40 ? SITUATIONS_VIE.mur : SITUATIONS_VIE.jeune);
+export const SCENES_MAX = { courte: 1, normale: 3, longue: 4 };

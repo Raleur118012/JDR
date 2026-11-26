@@ -46,7 +46,6 @@ const S = {
   act: { carac: 'CHA', comp: '', adv: 'normal', quoi: '', dd: '', domaine: 'Travail' },
   lastAction: null, unwatch: null,
 };
-const isMJ = () => S.party && S.party.mj_id === S.uid;
 const meName = () => S.me?.nom || S.me?.joueur || pref.get('pseudo', '') || 'Joueur';
 
 // ---------- Sauvegarde du personnage (une écriture à la fois) ----------
@@ -105,12 +104,12 @@ async function route() {
       S.party = p;
       remember(p);
       initMe();
-      if (first) renderParty(); else { renderHeader(); renderScene(); if (S.tab === 'mj') renderTab(); }
+      if (first) renderParty(); else { renderHeader(); renderScene(); if (S.tab === 'partie') renderTab(); }
     },
     onChars(list) {
       S.chars = list;
       if (!S.charsLoaded) { S.charsLoaded = true; if (initMe() && S.party) renderTab(); }
-      if (S.party && (S.tab === 'joueurs' || S.tab === 'mj')) renderTab();
+      if (S.party && (S.tab === 'joueurs' || S.tab === 'partie')) renderTab();
       renderActionPanel();
     },
     onRolls(list) { S.rolls = list; renderJournal(); },
@@ -174,7 +173,7 @@ function renderLobby() {
       h('div', { class: 'grid2' },
         h('form', { class: 'card', onsubmit: create },
           h('h2', {}, 'Créer une partie'),
-          h('p', { class: 'muted', text: 'Vous serez le meneur de jeu. Partagez ensuite le lien aux joueurs.' }),
+          h('p', { class: 'muted', text: 'Pas de meneur : tout le monde joue. Partagez ensuite le lien aux autres joueurs.' }),
           h('label', { for: 'nom-partie', class: 'lab' }, 'Nom de la partie'), nomPartie,
           h('label', { for: 'longueur', class: 'lab' }, 'Longueur de la partie'), longueur,
           h('button', { class: 'btn primary', type: 'submit' }, 'Créer la partie')),
@@ -205,7 +204,7 @@ function setStatus(msg) {
 
 function renderParty() {
   document.title = S.party.name + ' · Vies Ordinaires';
-  const tabs = [['table', 'Table'], ['perso', 'Mon personnage'], ['joueurs', 'Joueurs'], ['mj', 'Meneur']];
+  const tabs = [['table', 'Table'], ['perso', 'Mon personnage'], ['joueurs', 'Joueurs'], ['partie', 'Partie']];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'table';
   put(document.getElementById('app'), 
     h('header', { class: 'topbar' }, h('div', { class: 'wrap topbar-in', id: 'header' })),
@@ -249,7 +248,7 @@ function renderTab() {
   } else if (S.tab === 'joueurs') {
     put(panel, playersTab());
   } else {
-    put(panel, mjTab());
+    put(panel, partieTab());
   }
   window.scrollTo(0, y);
 }
@@ -257,12 +256,36 @@ function renderTab() {
 // ---------- Table : scène, action, jet libre, journal ----------
 function renderScene() {
   const el = document.getElementById('scene');
-  if (!el) return;
-  const dd = R.DIFFICULTES.slice().reverse().find(d => S.party.dd >= d.dd);
-  put(el, 
-    h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: 'Scène en cours' }),
-      h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: S.party.dd }), dd ? h('span', { class: 'muted', text: dd.lab }) : null)),
-    h('p', { class: 'scene-text', text: S.party.scene || (isMJ() ? 'Décrivez la scène dans l\'onglet Meneur.' : 'Le meneur n\'a pas encore décrit la scène.') }));
+  if (!el || !S.meLoaded) return;
+  const me = S.me;
+  if (!me.done) {
+    put(el, h('p', { class: 'eyebrow', text: 'Ma situation' }), h('p', { class: 'scene-text', text: me.mort ? 'Votre personnage est décédé. Vous pouvez créer un nouveau personnage.' : 'Terminez la création de votre personnage (onglet Mon personnage) pour tirer vos situations.' }));
+    return;
+  }
+  if (me.mort) { put(el, h('p', { class: 'eyebrow', text: 'Ma situation' }), h('p', { class: 'scene-text', text: 'Votre personnage est décédé.' })); return; }
+  const table = R.tableSituations(me.age ?? R.AGE_DEPART);
+  const max = R.SCENES_MAX[S.party.longueur || 'normale'];
+  const n = me.sitCount || 0;
+  const sit = me.situation;
+  const tirer = diceControl('1d20', res => {
+    const t = table.t[res.total];
+    const d = R.derive(me);
+    const comp = t.comp === 'métier' ? d.metier?.comp : t.comp;
+    me.situation = { ...t, comp, n: res.total };
+    me.sitCount = n + 1;
+    Object.assign(S.act, { quoi: t.txt, carac: t.carac, dd: String(t.dd), domaine: t.dom, comp: d.competences.includes(comp) ? comp : '' });
+    S.lastAction = null;
+    saveMe(true); renderScene(); renderActionPanel();
+    log({ kind: 'situation', dice: res.dice, res: t.txt, dom: t.dom, dd: t.dd, manual: res.manual });
+  }, { label: 'Tirer une situation (1d20)' });
+  put(el,
+    h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: `Ma situation · ${table.lab}` }),
+      sit ? h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: sit.dd })) : null),
+    sit ? h('p', { class: 'scene-text', text: sit.txt }) : h('p', { class: 'scene-text muted', text: 'Tirez une situation : la table choisit ce que la vie vous réserve, avec sa caractéristique et sa difficulté.' }),
+    sit ? h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. Le joueur à votre gauche raconte la scène et joue les autres personnages.` }) : null,
+    h('div', { class: 'roll-row' }, n < max ? tirer : null,
+      h('span', { class: 'muted', text: `Situations ce chapitre : ${n} / ${max}` + (n >= max ? '. Terminez le chapitre dans « Mon personnage ».' : '') })),
+  );
 }
 
 function renderActionPanel() {
@@ -271,7 +294,7 @@ function renderActionPanel() {
   const d = R.derive(S.me);
   const hasCaracs = R.CARACS.every(c => d.caracs[c.k] != null);
   const a = S.act;
-  const dd = a.dd === '' ? S.party.dd : +a.dd;
+  const dd = a.dd === '' ? 10 : +a.dd;
   const quoi = h('input', { id: 'act-quoi', class: 'field', maxlength: 120, placeholder: 'Ex. convaincre le client', value: a.quoi, oninput: e => { a.quoi = e.target.value; } });
   const carac = h('select', { id: 'act-carac', class: 'field', onchange: e => { a.carac = e.target.value; renderActionPanel(); } },
     R.CARACS.map(c => h('option', { value: c.k, selected: a.carac === c.k }, `${c.nom} (${c.k}) ${hasCaracs ? R.fmtMod(d.mods[c.k]) : ''}`)));
@@ -282,14 +305,14 @@ function renderActionPanel() {
   const adv = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Avantage' },
     [['normal', 'Normal'], ['avantage', 'Avantage'], ['desavantage', 'Désavantage']].map(([k, lab]) =>
       h('button', { type: 'button', class: 'seg' + (a.adv === k ? ' on' : ''), 'aria-pressed': String(a.adv === k), onclick: () => { a.adv = k; renderActionPanel(); } }, lab)));
-  const ddIn = h('input', { id: 'act-dd', class: 'field num', type: 'number', min: 1, max: 40, placeholder: String(S.party.dd), value: a.dd, oninput: e => { a.dd = e.target.value; } });
+  const ddIn = h('input', { id: 'act-dd', class: 'field num', type: 'number', min: 1, max: 40, placeholder: '10', value: a.dd, oninput: e => { a.dd = e.target.value; } });
 
   const doRoll = async (res, etincelle) => {
     const mod = hasCaracs ? d.mods[a.carac] : 0;
     const bonus = a.comp ? 3 : 0;
     const kept = R.keptDie(res.dice, a.adv);
     const total = kept + mod + bonus;
-    const ddUsed = a.dd === '' ? S.party.dd : +a.dd;
+    const ddUsed = a.dd === '' ? 10 : +a.dd;
     const out = R.outcome(kept, total, ddUsed);
     const entry = { kind: 'action', quoi: a.quoi.trim(), carac: a.carac, mod, comp: a.comp, adv: a.adv, dice: res.dice, kept, total, dd: ddUsed, out: { k: out.k, lab: out.lab }, domaine: a.domaine, manual: res.manual, etincelle: !!etincelle };
     S.lastAction = { ...entry, txt: out.txt };
@@ -307,7 +330,7 @@ function renderActionPanel() {
       h('div', { class: 'span2' }, h('label', { for: 'act-quoi', class: 'lab' }, 'Que tentez-vous ?'), quoi),
       h('div', {}, h('label', { for: 'act-carac', class: 'lab' }, 'Caractéristique'), carac),
       h('div', {}, h('label', { for: 'act-comp', class: 'lab' }, 'Compétence'), comp),
-      h('div', {}, h('label', { for: 'act-dom', class: 'lab' }, 'Domaine en jeu (pour les critiques)'), domaine),
+      h('div', {}, h('label', { for: 'act-dom', class: 'lab' }, 'Domaine (pour les critiques)'), domaine),
       h('div', {}, h('span', { class: 'lab' }, 'Avantage'), adv),
       h('div', {}, h('label', { for: 'act-dd', class: 'lab' }, 'Difficulté (DD)'), ddIn)),
     h('div', { class: 'roll-row' },
@@ -378,11 +401,13 @@ function renderJournal() {
       body = [h('p', { text: e.text })];
     } else if (e.kind === 'survie' || e.kind === 'deces') {
       body = [h('p', {}, e.kind === 'deces' ? h('span', { class: 'badge out-galere', text: 'Décès' }) : h('span', { class: 'badge out-nette', text: 'Survie' }), ' ', chips(e.dice || []), ' ', e.text)];
+    } else if (e.kind === 'situation') {
+      body = [h('p', {}, 'Situation ', chips(e.dice || []), ' → ', h('strong', { text: e.res }), h('span', { class: 'muted', text: ` (${e.dom}, DD ${e.dd})` }))];
     } else if (e.kind === 'critique') {
       body = [h('p', {}, h('span', { class: 'badge out-' + (e.type === 'echec' ? 'galere' : 'chance'), text: (e.type === 'echec' ? 'Échec critique' : 'Réussite critique') + ' · ' + e.domaine }), ' ', chips(e.dice || [])),
         h('p', {}, h('strong', { text: e.res || '' }))];
     } else if (e.kind === 'event') {
-      body = [h('p', {}, `Événement du mois${e.pour ? ' pour ' + e.pour : ''} `, chips(e.dice || []), ' → ', h('strong', { text: e.res }))];
+      body = [h('p', {}, `Événement du chapitre `, chips(e.dice || []), ' → ', h('strong', { text: e.res }))];
     } else {
       body = [h('p', { text: e.text || '' })];
     }
@@ -591,6 +616,7 @@ function lifeCard(me, d) {
     const avant = me.age ?? R.AGE_DEPART;
     me.age = avant + ans;
     me.jauges.argent += gain;
+    delete me.evChap; me.sitCount = 0; delete me.situation;
     const ctrl = R.controlesSurvie(avant, me.age);
     if (ctrl.length) me.survie = { ages: ctrl, depuis: avant };
     saveMe(true); renderTab();
@@ -631,7 +657,13 @@ function lifeCard(me, d) {
     h('h3', { text: 'Note si la vie s\'arrêtait aujourd\'hui' }),
     noteBlock(me),
     survie,
-    h('button', { class: 'btn primary', type: 'button', disabled: !!me.survie, onclick: finChapitre }, `Terminer le chapitre (+${ans} ans)`));
+    h('h3', { text: 'Fin du chapitre' }),
+    me.evChap ? h('p', {}, h('strong', { text: 'Événement du chapitre : ' }), me.evChap)
+      : h('div', { class: 'roll-row' }, diceControl('1d20', res => {
+          me.evChap = R.EVENEMENTS[res.total]; saveMe(true); renderTab();
+          log({ kind: 'event', pour: me.nom || '', dice: res.dice, res: me.evChap, manual: res.manual });
+        }, { label: 'Tirer l\'événement du chapitre (1d20)' })),
+    h('button', { class: 'btn primary', type: 'button', disabled: !!me.survie || !me.evChap, onclick: finChapitre }, `Terminer le chapitre (+${ans} ans)`));
 }
 
 const ZERO = { sante: 'Hospitalisation', moral: 'Coup de blues', temps: 'Renoncer à une activité' };
@@ -643,7 +675,7 @@ function playersTab() {
     const d = R.derive(data);
     const J = data.jauges;
     return h('article', { class: 'card sheet' },
-      h('p', { class: 'eyebrow', text: (data.joueur || 'Joueur') + (S.party.mj_id === id ? ' · meneur' : '') + (id === S.uid ? ' · vous' : '') }),
+      h('p', { class: 'eyebrow', text: (data.joueur || 'Joueur') + (id === S.uid ? ' · vous' : '') }),
       h('h2', { text: data.nom || 'Personnage sans nom' }),
       h('p', { class: 'muted', text: [d.naissance.sexe, d.age && d.age + ' ans', d.naissance.region, d.origine?.court, d.metier?.lab, d.reve && 'rêve : ' + d.reve.toLowerCase()].filter(Boolean).join(' · ') }),
       data.notes ? h('p', { text: data.notes }) : null,
@@ -655,41 +687,26 @@ function playersTab() {
   }));
 }
 
-// ---------- Meneur ----------
-function mjTab() {
-  if (!isMJ()) {
-    return h('section', { class: 'card' }, h('h2', {}, 'Meneur de jeu'),
-      h('p', { class: 'muted', text: 'Le meneur décrit les scènes, fixe la difficulté et tire les événements du mois.' }),
-      h('button', { class: 'btn', type: 'button', onclick: async () => { await S.store.updateParty(S.code, { mj_id: S.uid }); toast('Vous êtes maintenant le meneur.'); } }, 'Prendre le rôle de meneur'));
-  }
-  const scene = h('textarea', { id: 'mj-scene', class: 'field', rows: 4, maxlength: 2000, placeholder: 'Ex. Lundi matin, 8 h 40. Le métro est bloqué et l\'entretien commence à 9 h.' }, S.party.scene || '');
-  const save = async () => { await S.store.updateParty(S.code, { scene: scene.value.trim() }); toast('Scène partagée avec la table.'); };
-  const setDD = async dd => { await S.store.updateParty(S.code, { dd }); };
-  let pour = '';
-  const target = h('select', { id: 'mj-pour', class: 'field', onchange: e => { pour = e.target.value; } },
-    h('option', { value: '' }, 'Toute la table'), S.chars.map(c => h('option', { value: c.data.nom || c.data.joueur || 'Joueur' }, c.data.nom || c.data.joueur || 'Joueur')));
+// ---------- Partie : réglages communs et aide de jeu (pas de meneur) ----------
+function partieTab() {
   return h('div', { class: 'mj' },
-    h('section', { class: 'card' }, h('h2', {}, 'Décrire la scène'),
-      h('label', { for: 'mj-scene', class: 'lab' }, 'Ce que voient les joueurs'), scene,
-      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Partager la scène')),
     h('section', { class: 'card' }, h('h2', {}, 'Longueur de la partie'),
-      h('p', { class: 'muted', text: 'Change la durée des chapitres de la vie adulte pour tous les joueurs, à partir du prochain chapitre.' }),
+      h('p', { class: 'muted', text: 'N\'importe quel joueur peut la changer, d\'un commun accord. Elle s\'applique dès le prochain chapitre.' }),
       h('div', { class: 'dd-grid' }, Object.entries(R.LONGUEURS).map(([k, L]) => {
         const on = (S.party.longueur || 'normale') === k;
         return h('button', { type: 'button', class: 'dd-btn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: async () => { await S.store.updateParty(S.code, { longueur: k }); toast(`Partie ${L.lab.toLowerCase()} : chapitres de ${L.ans} ans.`); } },
-          h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${L.scenes}` }));
+          h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${R.SCENES_MAX[k]} situation${R.SCENES_MAX[k] > 1 ? 's' : ''} max.` }));
       }))),
-    h('section', { class: 'card' }, h('h2', {}, 'Difficulté de l\'action'),
-      h('div', { class: 'dd-grid' }, R.DIFFICULTES.map(x => h('button', { type: 'button', class: 'dd-btn' + (S.party.dd === x.dd ? ' on' : ''), 'aria-pressed': String(S.party.dd === x.dd), onclick: () => setDD(x.dd) },
-        h('strong', { class: 'mono', text: x.dd }), h('span', { text: x.lab }))))),
-    h('section', { class: 'card' }, h('h2', {}, 'Situations types'),
-      h('p', { class: 'muted', text: 'Un clic décrit la scène et fixe la difficulté.' }),
-      h('ul', { class: 'situations' }, R.SITUATIONS.map(s => h('li', {},
-        h('button', { type: 'button', class: 'sit', onclick: async () => { await S.store.updateParty(S.code, { scene: s.titre + '. Jet : ' + s.jet + '.', dd: s.dd }); toast('Scène et difficulté partagées.'); } },
-          h('strong', { text: s.titre }), h('span', { class: 'muted', text: `${s.jet} · DD ${s.dd}` })))))),
-    h('section', { class: 'card' }, h('h2', {}, 'Événement du mois (d20)'),
-      h('label', { for: 'mj-pour', class: 'lab' }, 'Pour qui ?'), target,
-      h('div', { class: 'roll-row' }, diceControl('1d20', res => log({ kind: 'event', pour, dice: res.dice, res: R.EVENEMENTS[res.total], manual: res.manual }), { label: 'Lancer 1d20' }))),
+    h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu sans meneur'),
+      h('ol', { class: 'tour' },
+        h('li', { text: 'Chaque joueur tire une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
+        h('li', { text: 'Le joueur à sa gauche raconte la scène et joue les autres personnages ; le joueur dit ce qu\'il tente.' }),
+        h('li', { text: 'Il lance le d20. Sur un 1 ou un 20, il tire la conséquence critique du domaine.' }),
+        h('li', { text: 'Le joueur à gauche raconte le résultat ; on met la fiche à jour (jauges, proches, revenu).' }),
+        h('li', { text: 'Quand chacun a joué ses situations, chacun tire l\'événement du chapitre puis termine le chapitre.' }))),
+    h('section', { class: 'card' }, h('h2', {}, 'Difficultés de référence'),
+      h('p', { class: 'muted', text: 'Pour une action hors situation, la table décide ensemble de la difficulté.' }),
+      h('div', { class: 'dd-grid' }, R.DIFFICULTES.map(x => h('div', { class: 'dd-btn' }, h('strong', { class: 'mono', text: x.dd }), h('span', { text: x.lab }))))),
   );
 }
 
