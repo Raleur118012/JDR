@@ -352,24 +352,57 @@ function renderActionPanel() {
       h('div', {}, h('strong', { text: last.out.lab }), h('p', { text: last.txt }),
         h('p', { class: 'muted' }, chips(last.dice, last.kept), ` ${last.kept} ${R.fmtMod(last.mod)}${last.comp ? ' +3' : ''} = ${last.total} contre DD ${last.dd}`),
         (last.out.k === 'chance' || last.out.k === 'galere') ? critBlock(last) : null,
-        S.me?.done ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
+        S.me?.done && !S.me.mort ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
           S.me.jauges.etincelle = etin - 1; saveMe(true);
           doRoll({ ...R.rollSpec(nb > 1 ? '2d20' : '1d20'), manual: false }, true);
         } }, `Relancer avec 1 Étincelle (il en reste ${etin})`) : null)) : null,
   );
 }
 
-// Après un 1 ou un 20 naturel : tirage de la conséquence sur la table du domaine.
+// Après un 1 ou un 20 naturel : conséquence sur la table du domaine (1d20).
+// En série dans le chapitre : 2e critique = deux tirages ; 3e et plus = Spirale ou Ascension en plus.
 function critBlock(last) {
   const type = last.out.k === 'chance' ? 'reussite' : 'echec';
-  const table = R.CRITIQUES[type][last.domaine || 'Travail'];
-  if (last.crit) return h('p', { class: 'crit' }, h('strong', { text: (type === 'echec' ? 'Conséquence : ' : 'Bonus : ') }), chips(last.crit.dice), ' ', last.crit.res);
-  return h('div', { class: 'roll-row' }, h('span', { class: 'muted', text: `Table ${type === 'echec' ? 'des échecs' : 'des réussites'} critiques · ${last.domaine || 'Travail'}` }),
-    diceControl('1d6', res => {
-      last.crit = { dice: res.dice, res: table[res.total] };
+  const domaine = last.domaine || 'Travail';
+  const me = S.me?.done && !S.me.mort ? S.me : null;
+  if (last.rang == null) last.rang = (me?.serieCrit?.type === type ? me.serieCrit.n : 0) + 1;
+  last.crits ||= [];
+  const etapes = R.etapesCritique(type, domaine, last.rang);
+  const motType = type === 'echec' ? 'échec critique' : 'réussite critique';
+  const serie = last.rang >= 2 ? h('p', { class: 'crit' }, h('strong', { text: `Série : ${last.rang}e ${motType} ce chapitre. ` }),
+    last.rang === 2 ? 'Deux tirages, les deux s\'appliquent.' : (type === 'echec' ? 'La vie bascule : tirage sur la Spirale, en plus du domaine.' : 'La vie s\'envole : tirage sur l\'Ascension, en plus du domaine.')) : null;
+
+  const survieBlock = c => {
+    if (!c.mort) return null;
+    if (c.survie) return h('p', { class: 'crit' }, h('strong', { text: 'Jet de survie : ' }), chips(c.survie.dice), ` ${c.survie.tot} contre DD ${c.mort}. `, c.survie.ok ? 'Le personnage s\'en sort.' : 'Le personnage n\'y survit pas.');
+    if (!me) return h('p', { class: 'muted', text: `Jet de survie : 1d20 + mod FOR contre DD ${c.mort}.` });
+    const forMod = R.derive(me).mods.FOR || 0;
+    return h('div', { class: 'roll-row' }, h('span', { class: 'muted', text: `Danger de mort : 1d20 ${R.fmtMod(forMod)} (FOR) contre DD ${c.mort}. Un 1 naturel est fatal, un 20 sauve toujours.` }),
+      diceControl('1d20', async res => {
+        const nat = res.total, tot = nat + forMod, ok = nat === 20 || (nat !== 1 && tot >= c.mort);
+        c.survie = { dice: res.dice, tot, ok };
+        if (!ok) { me.mort = { age: me.age ?? R.AGE_DEPART }; delete me.survie; saveMe(true); }
+        renderTab();
+        const n = R.noteDeVie(me);
+        await log(ok ? { kind: 'survie', dice: res.dice, text: `survit de justesse (${tot} contre DD ${c.mort}).`, manual: res.manual }
+          : { kind: 'deces', dice: res.dice, text: `meurt à ${me.mort.age} ans. Note de vie : ${n.total} / 100.`, manual: res.manual });
+      }, { label: 'Lancer le jet de survie' }));
+  };
+
+  const faits = last.crits.map(c => [h('p', { class: 'crit' }, h('strong', { text: `${type === 'echec' ? 'Conséquence' : 'Bonus'} · ${c.nom} : ` }), chips(c.dice), ' ', c.res), survieBlock(c)]);
+  const attenteSurvie = last.crits.some(c => c.mort && !c.survie);
+  const e = etapes[last.crits.length];
+  const suivant = e && !attenteSurvie && !S.me?.mort ? h('div', { class: 'roll-row' },
+    h('span', { class: 'muted', text: `Table ${e.nom === 'Spirale' || e.nom === 'Ascension' ? e.nom : (type === 'echec' ? 'des échecs' : 'des réussites') + ' critiques · ' + e.nom}` }),
+    diceControl(e.spec, res => {
+      if (!last.crits.length && me) { me.serieCrit = { type, n: last.rang }; saveMe(true); }
+      const entree = e.table[res.total];
+      const c = { nom: e.nom, dice: res.dice, res: R.critTexte(entree), mort: entree?.mort || null };
+      last.crits.push(c);
       renderActionPanel();
-      log({ kind: 'critique', type, domaine: last.domaine || 'Travail', quoi: last.quoi, dice: res.dice, res: table[res.total], manual: res.manual });
-    }, { label: 'Tirer la ' + (type === 'echec' ? 'conséquence' : 'récompense') + ' (1d6)' }));
+      log({ kind: 'critique', type, domaine: e.nom, quoi: last.quoi, dice: res.dice, res: c.res + (c.mort ? ` (jet de survie DD ${c.mort})` : ''), rang: last.rang, manual: res.manual });
+    }, { label: `Tirer ${e.nom === 'Spirale' || e.nom === 'Ascension' ? 'sur la ' + e.nom : 'la ' + (type === 'echec' ? 'conséquence' : 'récompense')} (${e.spec})` })) : null;
+  return h('div', {}, serie, ...faits.flat(), suivant);
 }
 
 function freeRollCard() {
@@ -415,7 +448,7 @@ function renderJournal() {
     } else if (e.kind === 'situation') {
       body = [h('p', {}, 'Situation ', chips(e.dice || []), ' → ', h('strong', { text: e.res }), h('span', { class: 'muted', text: ` (${e.dom}, DD ${e.dd})` }))];
     } else if (e.kind === 'critique') {
-      body = [h('p', {}, h('span', { class: 'badge out-' + (e.type === 'echec' ? 'galere' : 'chance'), text: (e.type === 'echec' ? 'Échec critique' : 'Réussite critique') + ' · ' + e.domaine }), ' ', chips(e.dice || [])),
+      body = [h('p', {}, h('span', { class: 'badge out-' + (e.type === 'echec' ? 'galere' : 'chance'), text: (e.type === 'echec' ? 'Échec critique' : 'Réussite critique') + ' · ' + e.domaine + (e.rang > 1 ? ` · série ${e.rang}` : '') }), ' ', chips(e.dice || [])),
         h('p', {}, h('strong', { text: e.res || '' }))];
     } else if (e.kind === 'event') {
       body = [h('p', {}, `Événement du chapitre `, chips(e.dice || []), ' → ', h('strong', { text: e.res }))];
@@ -627,7 +660,7 @@ function lifeCard(me, d) {
     const avant = me.age ?? R.AGE_DEPART;
     me.age = avant + ans;
     me.jauges.argent += gain;
-    delete me.evChap; me.sitCount = 0; delete me.situation;
+    delete me.evChap; me.sitCount = 0; delete me.situation; delete me.serieCrit;
     const ctrl = R.controlesSurvie(avant, me.age);
     if (ctrl.length) me.survie = { ages: ctrl, depuis: avant };
     saveMe(true); renderTab();
@@ -720,14 +753,14 @@ function partieTab() {
       h('ol', { class: 'tour' },
         h('li', { text: 'Tirez une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
         h('li', { text: 'Imaginez la scène et décidez de ce que tente votre personnage.' }),
-        h('li', { text: 'Lancez le d20. Sur un 1 ou un 20, tirez la conséquence critique du domaine.' }),
+        h('li', { text: 'Lancez le d20. Sur un 1 ou un 20, tirez la conséquence critique du domaine (1d20). Plusieurs critiques du même type dans un chapitre forment une série, de plus en plus forte.' }),
         h('li', { text: 'Racontez-vous le résultat et mettez la fiche à jour (jauges, proches, revenu).' }),
         h('li', { text: 'Après vos situations, tirez l\'événement du chapitre puis terminez le chapitre.' })))
     : h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu sans meneur'),
       h('ol', { class: 'tour' },
         h('li', { text: 'Chaque joueur tire une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
         h('li', { text: 'Le joueur à sa gauche raconte la scène et joue les autres personnages ; le joueur dit ce qu\'il tente.' }),
-        h('li', { text: 'Il lance le d20. Sur un 1 ou un 20, il tire la conséquence critique du domaine.' }),
+        h('li', { text: 'Il lance le d20. Sur un 1 ou un 20, il tire la conséquence critique du domaine (1d20). Plusieurs critiques du même type dans un chapitre forment une série, de plus en plus forte.' }),
         h('li', { text: 'Le joueur à gauche raconte le résultat ; on met la fiche à jour (jauges, proches, revenu).' }),
         h('li', { text: 'Quand chacun a joué ses situations, chacun tire l\'événement du chapitre puis termine le chapitre.' }))),
     h('section', { class: 'card' }, h('h2', {}, 'Difficultés de référence'),
