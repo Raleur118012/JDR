@@ -129,6 +129,7 @@ textarea.field { resize: vertical; }
 .out-chance { --c: var(--chance); } .out-nette, .out-reussite { --c: var(--good); }
 .out-prix { --c: var(--warn); } .out-echec, .out-galere { --c: var(--bad); }
 .badge { justify-self: start; font-size: .75rem; font-weight: 700; padding: .1rem .5rem; border-radius: 999px; color: var(--c, var(--accent)); border: 1px solid currentColor; }
+.crit { border-top: 1px dashed var(--line); padding-top: .4rem; }
 .tag { font-size: .7rem; font-weight: 600; padding: .05rem .4rem; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
 
 .free-row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
@@ -167,6 +168,20 @@ textarea.field { resize: vertical; }
 .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 .jline { font-size: .82rem; }
 
+/* Vie et note */
+.life h3 { font: 700 1rem var(--font-display); margin: .4rem 0 0; }
+.proches { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.proche { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
+.note { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; }
+.note-total { display: grid; justify-items: center; }
+.note-total .mono { font-size: 2.8rem; font-weight: 700; line-height: 1; color: var(--accent); }
+.axes { display: grid; gap: .35rem; flex: 1 1 16rem; min-width: 0; }
+.axe { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 3.6rem; gap: .5rem; align-items: center; font-size: .85rem; }
+.axe .lab { margin: 0; }
+.bar { height: .5rem; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--accent); }
+.axe strong { text-align: right; }
+
 /* Meneur */
 .mj { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .dd-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
@@ -188,6 +203,7 @@ textarea.field { resize: vertical; }
 @media (max-width: 480px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .caracs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .proche { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .topbar { position: static; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

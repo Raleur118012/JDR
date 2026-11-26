@@ -43,7 +43,7 @@ const S = {
   store: null, uid: uid(), code: null, party: null, chars: [], rolls: [],
   me: null, meLoaded: false, tab: pref.get('tab', 'table'),
   mode: pref.get('mode', 'num'), // 'num' = dés numériques, 'reel' = je saisis mes vrais dés
-  act: { carac: 'CHA', comp: '', adv: 'normal', quoi: '', dd: '' },
+  act: { carac: 'CHA', comp: '', adv: 'normal', quoi: '', dd: '', domaine: 'Travail' },
   lastAction: null, unwatch: null,
 };
 const isMJ = () => S.party && S.party.mj_id === S.uid;
@@ -272,6 +272,8 @@ function renderActionPanel() {
   const quoi = h('input', { id: 'act-quoi', class: 'field', maxlength: 120, placeholder: 'Ex. convaincre le client', value: a.quoi, oninput: e => { a.quoi = e.target.value; } });
   const carac = h('select', { id: 'act-carac', class: 'field', onchange: e => { a.carac = e.target.value; renderActionPanel(); } },
     R.CARACS.map(c => h('option', { value: c.k, selected: a.carac === c.k }, `${c.nom} (${c.k}) ${hasCaracs ? R.fmtMod(d.mods[c.k]) : ''}`)));
+  const domaine = h('select', { id: 'act-dom', class: 'field', onchange: e => { a.domaine = e.target.value; } },
+    R.DOMAINES.map(x => h('option', { value: x, selected: a.domaine === x }, x)));
   const comp = h('select', { id: 'act-comp', class: 'field', onchange: e => { a.comp = e.target.value; } },
     h('option', { value: '' }, 'Aucune'), d.competences.map(c => h('option', { value: c, selected: a.comp === c }, c + ' (+3)')));
   const adv = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Avantage' },
@@ -286,7 +288,7 @@ function renderActionPanel() {
     const total = kept + mod + bonus;
     const ddUsed = a.dd === '' ? S.party.dd : +a.dd;
     const out = R.outcome(kept, total, ddUsed);
-    const entry = { kind: 'action', quoi: a.quoi.trim(), carac: a.carac, mod, comp: a.comp, adv: a.adv, dice: res.dice, kept, total, dd: ddUsed, out: { k: out.k, lab: out.lab }, manual: res.manual, etincelle: !!etincelle };
+    const entry = { kind: 'action', quoi: a.quoi.trim(), carac: a.carac, mod, comp: a.comp, adv: a.adv, dice: res.dice, kept, total, dd: ddUsed, out: { k: out.k, lab: out.lab }, domaine: a.domaine, manual: res.manual, etincelle: !!etincelle };
     S.lastAction = { ...entry, txt: out.txt };
     renderActionPanel();
     await log(entry);
@@ -302,6 +304,7 @@ function renderActionPanel() {
       h('div', { class: 'span2' }, h('label', { for: 'act-quoi', class: 'lab' }, 'Que tentez-vous ?'), quoi),
       h('div', {}, h('label', { for: 'act-carac', class: 'lab' }, 'Caractéristique'), carac),
       h('div', {}, h('label', { for: 'act-comp', class: 'lab' }, 'Compétence'), comp),
+      h('div', {}, h('label', { for: 'act-dom', class: 'lab' }, 'Domaine en jeu (pour les critiques)'), domaine),
       h('div', {}, h('span', { class: 'lab' }, 'Avantage'), adv),
       h('div', {}, h('label', { for: 'act-dd', class: 'lab' }, 'Difficulté (DD)'), ddIn)),
     h('div', { class: 'roll-row' },
@@ -311,11 +314,25 @@ function renderActionPanel() {
       h('div', { class: 'result-num mono', text: last.total }),
       h('div', {}, h('strong', { text: last.out.lab }), h('p', { text: last.txt }),
         h('p', { class: 'muted' }, chips(last.dice, last.kept), ` ${last.kept} ${R.fmtMod(last.mod)}${last.comp ? ' +3' : ''} = ${last.total} contre DD ${last.dd}`),
+        (last.out.k === 'chance' || last.out.k === 'galere') ? critBlock(last) : null,
         S.me?.done ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
           S.me.jauges.etincelle = etin - 1; saveMe(true);
           doRoll({ ...R.rollSpec(nb > 1 ? '2d20' : '1d20'), manual: false }, true);
         } }, `Relancer avec 1 Étincelle (il en reste ${etin})`) : null)) : null,
   );
+}
+
+// Après un 1 ou un 20 naturel : tirage de la conséquence sur la table du domaine.
+function critBlock(last) {
+  const type = last.out.k === 'chance' ? 'reussite' : 'echec';
+  const table = R.CRITIQUES[type][last.domaine || 'Travail'];
+  if (last.crit) return h('p', { class: 'crit' }, h('strong', { text: (type === 'echec' ? 'Conséquence : ' : 'Bonus : ') }), chips(last.crit.dice), ' ', last.crit.res);
+  return h('div', { class: 'roll-row' }, h('span', { class: 'muted', text: `Table ${type === 'echec' ? 'des échecs' : 'des réussites'} critiques · ${last.domaine || 'Travail'}` }),
+    diceControl('1d6', res => {
+      last.crit = { dice: res.dice, res: table[res.total] };
+      renderActionPanel();
+      log({ kind: 'critique', type, domaine: last.domaine || 'Travail', quoi: last.quoi, dice: res.dice, res: table[res.total], manual: res.manual });
+    }, { label: 'Tirer la ' + (type === 'echec' ? 'conséquence' : 'récompense') + ' (1d6)' }));
 }
 
 function freeRollCard() {
@@ -354,6 +371,13 @@ function renderJournal() {
       body = [h('p', { class: 'muted' }, `${e.spec}${e.mod ? ' ' + R.fmtMod(e.mod) : ''} `, chips(e.dice || []), ' = ', h('strong', { class: 'mono', text: e.total }))];
     } else if (e.kind === 'creation') {
       body = [h('p', {}, `Création : ${e.lab} `, chips(e.dice || []), e.res ? ` → ${e.res}` : '', e.reroll ? ' (relance)' : '')];
+    } else if (e.kind === 'chapitre') {
+      body = [h('p', { text: e.text })];
+    } else if (e.kind === 'survie' || e.kind === 'deces') {
+      body = [h('p', {}, e.kind === 'deces' ? h('span', { class: 'badge out-galere', text: 'Décès' }) : h('span', { class: 'badge out-nette', text: 'Survie' }), ' ', chips(e.dice || []), ' ', e.text)];
+    } else if (e.kind === 'critique') {
+      body = [h('p', {}, h('span', { class: 'badge out-' + (e.type === 'echec' ? 'galere' : 'chance'), text: (e.type === 'echec' ? 'Échec critique' : 'Réussite critique') + ' · ' + e.domaine }), ' ', chips(e.dice || [])),
+        h('p', {}, h('strong', { text: e.res || '' }))];
     } else if (e.kind === 'event') {
       body = [h('p', {}, `Événement du mois${e.pour ? ' pour ' + e.pour : ''} `, chips(e.dice || []), ' → ', h('strong', { text: e.res }))];
     } else {
@@ -430,11 +454,11 @@ function charTab() {
       h('h2', {}, 'Valider la fiche'),
       h('p', { class: 'muted', text: d.complet ? 'Tout est tiré. Validez pour calculer vos jauges de départ (Santé, Moral, Argent, Temps, Étincelle).' : 'Il reste des jets, le bonus d\'origine ou des compétences à choisir.' }),
       h('button', { class: 'btn primary', type: 'button', disabled: !d.complet, onclick: () => {
-        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; saveMe(true); rerender();
+        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; me.age ??= R.AGE_DEPART; me.revenuJour ??= d.revenuJour; me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, d.revenuJour || 0); me.proches ||= []; me.reputation ??= 0; saveMe(true); rerender();
         toast('Fiche validée.');
       } }, 'Valider mon personnage')));
 
-  return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, steps, compsCard);
+  return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, me.done ? lifeCard(me, d) : null, steps, compsCard);
 }
 
 function describeSlot(key, d) {
@@ -492,6 +516,82 @@ function sheetLive(me, d) {
       h('div', { class: 'jauge' }, h('label', { class: 'lab', for: 'c-argent' }, 'Argent ($ PPA)'), argent, J.argent < 0 ? h('span', { class: 'badge out-echec', text: 'Dettes : -1d6 Moral par mois' }) : null)),
     h('button', { class: 'btn ghost small', type: 'button', onclick: () => { me.done = false; saveMe(true); renderTab(); } }, 'Revenir à la création'));
 }
+// ---------- Ma vie : chapitres, proches, survie, note finale ----------
+function noteBlock(me) {
+  const n = R.noteDeVie(me);
+  const axe = (lab, v, max = 25) => h('div', { class: 'axe' }, h('span', { class: 'lab', text: lab }),
+    h('span', { class: 'bar', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(100 * v / max)}%` })),
+    h('strong', { class: 'mono', text: `${v} / ${max}` }));
+  return h('div', { class: 'note' },
+    h('div', { class: 'note-total' }, h('span', { class: 'mono', text: n.total }), h('span', { class: 'muted', text: '/ 100' })),
+    h('div', { class: 'axes' }, axe('Carrière', n.carriere), axe('Argent', n.argent), axe('Famille', n.famille), axe('Vie sociale', n.social), axe('Rêve accompli', n.reve, 5)));
+}
+
+function lifeCard(me, d) {
+  const redo = () => { saveMe(); renderTab(); };
+  const niveau = d.origine?.court;
+  if (me.mort) {
+    return h('section', { class: 'card life' }, h('p', { class: 'eyebrow', text: 'Bilan de vie' }),
+      h('h2', { text: `${me.nom || 'Le personnage'} est ${d.naissance.sexe === 'Femme' ? 'morte' : 'mort'} à ${me.mort.age} ans` }),
+      h('p', { class: 'muted', text: `Né${d.naissance.sexe === 'Femme' ? 'e' : ''} en ${d.naissance.region || '?'}, famille « ${niveau || '?'} ». Note de réussite dans la société mondialisée :` }),
+      noteBlock(me));
+  }
+  const revenu = h('input', { id: 'v-revenu', class: 'field num', type: 'number', min: 0, step: 0.1, value: me.revenuJour ?? 0, onchange: e => {
+    me.revenuJour = Math.max(0, +e.target.value || 0); me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, me.revenuJour); redo();
+  } });
+  const proches = (me.proches ||= []);
+  const procheRow = (p, i) => h('li', { class: 'proche' },
+    h('label', { class: 'sr', for: 'pr-nom-' + i }, 'Nom'), h('input', { id: 'pr-nom-' + i, class: 'field', maxlength: 40, value: p.nom || '', placeholder: 'Ex. Maman, Sofia, collègue Ahmed', onchange: e => { p.nom = e.target.value; saveMe(); } }),
+    h('label', { class: 'sr', for: 'pr-type-' + i }, 'Type'), h('select', { id: 'pr-type-' + i, class: 'field', onchange: e => { p.type = e.target.value; redo(); } },
+      h('option', { value: 'famille', selected: p.type === 'famille' }, 'Famille'), h('option', { value: 'social', selected: p.type === 'social' }, 'Ami, collègue')),
+    h('label', { class: 'sr', for: 'pr-lien-' + i }, 'Lien'), h('select', { id: 'pr-lien-' + i, class: 'field', onchange: e => { p.lien = +e.target.value; redo(); } },
+      [0, 1, 2, 3, 4, 5].map(n => h('option', { value: n, selected: (+p.lien || 0) === n }, 'Lien ' + n))),
+    h('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Retirer ce proche', onclick: () => { proches.splice(i, 1); redo(); } }, 'Retirer'));
+
+  const finChapitre = async () => {
+    const gain = R.epargneChapitre(me.revenuJour || 0);
+    me.age = (me.age ?? R.AGE_DEPART) + R.DUREE_CHAPITRE;
+    me.jauges.argent += gain;
+    const dd = R.survieDD(me.age, niveau);
+    if (dd != null) me.survie = { dd };
+    saveMe(true); renderTab();
+    await log({ kind: 'chapitre', text: `${me.nom || 'Le personnage'} passe à ${me.age} ans et met ${gain.toLocaleString('fr-FR')} $ de côté.` });
+  };
+  const survie = me.survie ? h('div', { class: 'result out-prix' },
+    h('div', { class: 'result-num mono', text: me.survie.dd }),
+    h('div', {}, h('strong', { text: 'Jet de survie' }),
+      h('p', { text: `1d20 ${R.fmtMod(d.mods.FOR)} (Forme) contre DD ${me.survie.dd}. Un 1 naturel est fatal, un 20 sauve toujours.` }),
+      diceControl('1d20', async res => {
+        const nat = res.total, tot = nat + d.mods.FOR;
+        const vit = nat === 20 || (nat !== 1 && tot >= me.survie.dd);
+        const dd = me.survie.dd; delete me.survie;
+        if (!vit) me.mort = { age: me.age - 1 - Math.floor(Math.random() * (R.DUREE_CHAPITRE - 1)) };
+        saveMe(true); renderTab();
+        const n = R.noteDeVie(me);
+        await log(vit ? { kind: 'survie', dice: res.dice, text: `survit (${tot} contre DD ${dd}).`, manual: res.manual }
+          : { kind: 'deces', dice: res.dice, text: `meurt à ${me.mort.age} ans. Note de vie : ${n.total} / 100.`, manual: res.manual });
+      }, { label: 'Lancer le jet de survie' }))) : null;
+
+  return h('section', { class: 'card life' },
+    h('p', { class: 'eyebrow', text: 'Ma vie' }),
+    h('h2', { text: `${me.age ?? R.AGE_DEPART} ans` }),
+    h('p', { class: 'muted', text: `Chaque chapitre dure ${R.DUREE_CHAPITRE} ans. À la fin, l'âge avance, ${Math.round(R.TAUX_EPARGNE * 100)} % du revenu s'ajoute au patrimoine et, dès 50 ans, on lance un jet de survie.` }),
+    h('div', { class: 'jauge' }, h('label', { class: 'lab', for: 'v-revenu' }, 'Revenu actuel ($ PPA / jour)'), revenu, h('span', { class: 'muted', text: `meilleur : ${me.meilleurRevenu ?? 0} $` })),
+    h('div', { class: 'jauge' }, h('span', { class: 'lab', text: 'Réputation (0 à 5)' }),
+      h('button', { class: 'btn small', type: 'button', 'aria-label': 'Réputation moins un', onclick: () => { me.reputation = Math.max(0, (me.reputation || 0) - 1); redo(); } }, '−'),
+      h('strong', { class: 'mono', text: me.reputation || 0 }),
+      h('button', { class: 'btn small', type: 'button', 'aria-label': 'Réputation plus un', onclick: () => { me.reputation = Math.min(5, (me.reputation || 0) + 1); redo(); } }, '+')),
+    h('label', { class: 'check' + (me.reveAccompli ? ' on' : '') }, h('input', { type: 'checkbox', checked: !!me.reveAccompli, onchange: e => { me.reveAccompli = e.target.checked; redo(); } }), `Rêve accompli : ${d.reve || '?'}`),
+    h('h3', { text: 'Proches' }),
+    h('p', { class: 'muted', text: 'La note Famille additionne les liens familiaux, la note Vie sociale les liens amicaux et professionnels plus la réputation (25 points maximum chacune).' }),
+    h('ul', { class: 'proches' }, proches.map(procheRow)),
+    h('button', { class: 'btn small', type: 'button', onclick: () => { proches.push({ nom: '', type: 'famille', lien: 3 }); redo(); } }, 'Ajouter un proche'),
+    h('h3', { text: 'Note si la vie s\'arrêtait aujourd\'hui' }),
+    noteBlock(me),
+    survie,
+    h('button', { class: 'btn primary', type: 'button', disabled: !!me.survie, onclick: finChapitre }, `Terminer le chapitre (+${R.DUREE_CHAPITRE} ans)`));
+}
+
 const ZERO = { sante: 'Hospitalisation', moral: 'Coup de blues', temps: 'Renoncer à une activité' };
 
 // ---------- Joueurs ----------
@@ -507,6 +607,7 @@ function playersTab() {
       data.notes ? h('p', { text: data.notes }) : null,
       h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
         h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' })))),
+      data.done ? h('p', { class: 'jline' }, h('strong', { text: `Note de vie ${R.noteDeVie(data).total} / 100` }), data.mort ? ` · décédé${d.naissance.sexe === 'Femme' ? 'e' : ''} à ${data.mort.age} ans` : ` · ${data.age ?? R.AGE_DEPART} ans`) : null,
       J ? h('p', { class: 'mono jline', text: `Santé ${J.sante} · Moral ${J.moral} · ${euros(J.argent)} · Temps ${J.temps} · Étincelle ${J.etincelle}` }) : h('p', { class: 'muted', text: 'Fiche en cours de création' }),
     );
   }));

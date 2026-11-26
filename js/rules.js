@@ -131,8 +131,6 @@ export const STEPS = [
     slots: CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6' })) },
   { titre: 'Patrimoine', aide: 'Le niveau de vie de naissance donne un bonus et fixe l\'épargne de départ, en dollars internationaux (PPA).',
     slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' }] },
-  { titre: 'Âge et situation', aide: 'Âge : 16 + 2d10 ans.',
-    slots: [{ key: 'age', lab: 'Âge (16 + 2d10)', dice: '2d10' }, { key: 'famille', lab: 'Situation familiale', dice: '1d6' }] },
   { titre: 'Apparence', aide: 'Un jet par ligne ; décrivez librement le reste.',
     slots: Object.entries(APPARENCE).map(([key, a]) => ({ key, lab: a.lab, dice: a.dice })) },
   { titre: 'Études et métier', aide: 'Études : 1d20 + modificateur d\'Esprit.',
@@ -162,8 +160,7 @@ export function derive(ch) {
   }
   d.bonusTexte = ori ? [...bonus].map(k => '+1 ' + k).concat((ori.malus || []).map(k => '-1 ' + k)).join(', ') : '';
   d.epargne = ori && v(ch, 'epargne') ? v(ch, 'epargne') * ori.ep : null;
-  d.age = v(ch, 'age') ? 16 + v(ch, 'age') : null;
-  d.famille = v(ch, 'famille') ? FAMILLE[v(ch, 'famille')] : null;
+  d.age = ch.age ?? AGE_DEPART;
   d.apparence = {};
   for (const [k, a] of Object.entries(APPARENCE)) d.apparence[k] = v(ch, k) ? a.t[v(ch, k)] : null;
   if (v(ch, 'etudes') != null && d.caracs.ESP != null) {
@@ -190,6 +187,7 @@ export function derive(ch) {
 }
 
 export function jaugesInitiales(d) {
+  // Argent = patrimoine en $ PPA.
   return { sante: 10 + d.mods.FOR, moral: 10 + d.mods.SFR, argent: d.epargne ?? 0, temps: 7, etincelle: 3 };
 }
 
@@ -206,13 +204,33 @@ export function keptDie(dice, adv) {
 }
 
 export function outcome(nat, total, dd) {
-  if (nat === 20) return { k: 'chance', lab: 'Coup de chance', txt: 'Réussite éclatante, plus un bonus inattendu.' };
-  if (nat === 1) return { k: 'galere', lab: 'Galère', txt: 'Échec spectaculaire, avec une conséquence qui lance une nouvelle situation.' };
+  if (nat === 20) return { k: 'chance', lab: 'Réussite critique', txt: 'Réussite totale. Tirez 1d6 sur la table des réussites critiques du domaine.' };
+  if (nat === 1) return { k: 'galere', lab: 'Échec critique', txt: 'Échec grave. Tirez 1d6 sur la table des échecs critiques du domaine : les conséquences sont durables.' };
   if (total >= dd + 5) return { k: 'nette', lab: 'Réussite nette', txt: 'Sans contrepartie.' };
   if (total >= dd) return { k: 'reussite', lab: 'Réussite', txt: 'C\'est fait.' };
-  if (total >= dd - 4) return { k: 'prix', lab: 'Réussite à un prix', txt: 'C\'est fait, mais ça coûte (temps, argent, Moral, une gaffe), ou échec simple au choix du joueur.' };
-  return { k: 'echec', lab: 'Échec', txt: 'La situation empire un peu.' };
+  if (total >= dd - 4) return { k: 'prix', lab: 'Réussite à un prix', txt: 'C\'est fait, mais ça coûte (temps, argent, Moral, une relation), ou échec simple au choix du joueur.' };
+  return { k: 'echec', lab: 'Échec', txt: 'La situation empire.' };
 }
+
+// ---------- Critiques : conséquences lourdes et gros bonus (1d6 par domaine) ----------
+// « j » = jours de revenu du personnage.
+export const DOMAINES = ['Travail', 'Argent', 'Santé', 'Relations', 'Démarches'];
+export const CRITIQUES = {
+  echec: {
+    Travail: [null, 'Licenciement immédiat : revenu à 0 jusqu\'à un nouvel emploi', 'Faute grave : retenue de 1d6 × 5 j de revenu et avertissement écrit', 'Accident du travail : -1d6 Santé, arrêt de 1d4 semaines', 'Réputation ruinée dans le métier : désavantage aux jets de travail pendant 6 mois', 'Conflit ouvert avec la hiérarchie : -2 Moral, mutation ou placard', 'Erreur coûteuse pour l\'employeur : plus de prime ni d\'augmentation pendant 1 an'],
+    Argent: [null, 'Arnaque : perte de la moitié de l\'épargne', 'Dette contractée : -1d6 × 10 j de revenu', 'Amende ou pénalité : -1d6 × 3 j de revenu', 'Compte bloqué 1 mois : impossible de payer quoi que ce soit', 'Achat raté ou panne majeure : -1d6 × 5 j de revenu', 'Fiché comme mauvais payeur : aucun crédit ni location pendant 1 an'],
+    Santé: [null, 'Hospitalisation : -2d6 Santé, 1d4 semaines perdues', 'Séquelle durable : -1 FOR définitif', 'Blessure : -1d6 Santé et désavantage physique 1 mois', 'Épuisement : -2 Santé, -1d6 Moral', 'Frais médicaux imprévus : -1d6 × 5 j de revenu', 'Dépendance naissante (alcool, jeu, écrans…) : nouveau défaut'],
+    Relations: [null, 'Rupture définitive avec un proche : lien à 0', 'Trahison ou secret révélé : -2 liens, -1d6 Moral', 'Dispute publique : -1 lien avec tous les proches présents', 'Rumeur : désavantage aux jets de Charme dans ce cercle pendant 1 mois', 'Un proche coupe les ponts et part', 'Isolement : -2 Moral, plus aucune aide de proche ce mois-ci'],
+    Démarches: [null, 'Poursuites judiciaires ou plainte contre le personnage', 'Droits ou aides supprimés pendant 1d6 mois', 'Dossier perdu : tout recommencer, 1d4 mois de retard', 'Convocation ou garde à vue', 'Sanction administrative : -1d6 × 3 j de revenu', 'Mauvaise réputation auprès de l\'administration : désavantage aux démarches 6 mois'],
+  },
+  reussite: {
+    Travail: [null, 'Promotion : revenu × 1,5', 'Offre d\'emploi dans le métier de votre choix', 'Prime exceptionnelle : +1d6 × 10 j de revenu', 'Un mentor vous prend sous son aile : +1 compétence', 'Réputation : avantage aux jets de travail pendant 6 mois', 'Une porte s\'ouvre vers votre rêve'],
+    Argent: [null, 'Héritage ou gain : +1d6 × 30 j de revenu', 'Très bonne affaire : +1d6 × 10 j de revenu', 'Placement réussi : épargne + 50 %', 'Dette annulée ou remboursement inattendu', 'Logement bien moins cher : dépenses -20 % pendant 1 an', 'Revenu complémentaire durable : revenu + 20 %'],
+    Santé: [null, 'Forme exceptionnelle : +1 FOR définitif', 'Guérison complète de tous les maux en cours', '+1d6 Santé et +1d6 Moral', 'Bonne habitude installée : avantage aux jets de santé pendant 6 mois', 'Excellent médecin trouvé : soins gratuits ou rapides pendant 1 an', 'Énergie débordante : +1 créneau de temps libre par semaine pendant 3 mois'],
+    Relations: [null, 'Coup de foudre réciproque', 'Ami pour la vie : nouveau proche avec un lien de 5', 'Réconciliation : un lien perdu revient à 3', 'Contact influent : avantage pour un service demandé', '+1 lien avec tous les proches', 'Soutien de la famille : +1d6 Moral et +1d6 × 5 j de revenu'],
+    Démarches: [null, 'Procès ou litige gagné : +1d6 × 30 j de revenu', 'Statut obtenu (titre de séjour, diplôme reconnu, logement social…)', 'Aide ou bourse accordée : +1d6 × 10 j de revenu', 'Erreur en votre faveur : +1d6 × 5 j de revenu', 'Dossier traité en un temps record', 'Contact dans l\'administration : avantage aux démarches pendant 1 an'],
+  },
+};
 
 // ---------- Meneur ----------
 export const EVENEMENTS = [null,
@@ -233,3 +251,41 @@ export const SITUATIONS = [
   { titre: 'Résister à une soirée la veille d\'un examen', jet: 'SFR', dd: 13, carac: 'SFR' },
   { titre: 'Dispute avec un colocataire sur la vaisselle', jet: 'Opposition CHA ou SFR', dd: 12, carac: 'CHA' },
 ];
+
+// ---------- Vie entière : chapitres, vieillissement, mort ----------
+export const AGE_DEPART = 18;
+export const DUREE_CHAPITRE = 5; // années
+export const TAUX_EPARGNE = 0.1; // part du revenu mise de côté (valeur de jeu)
+
+// Jet de survie en fin de chapitre à partir de 50 ans : 1d20 + mod FOR >= DD.
+// Calibré pour qu'un personnage moyen meure vers 70-75 ans (espérance de vie mondiale ≈ 73 ans).
+export function survieDD(age, niveauCourt) {
+  if (age < 50) return null;
+  const table = [[50, 2], [55, 3], [60, 4], [65, 6], [70, 8], [75, 10], [80, 12], [85, 14], [90, 16], [95, 18]];
+  let dd = 20;
+  for (const [a, x] of table) if (age >= a) dd = x;
+  if (age >= 100) dd = 20;
+  if (niveauCourt === 'Extrême pauvreté') dd += 2;
+  if (niveauCourt === 'Aisé') dd -= 2;
+  return dd;
+}
+
+export function epargneChapitre(revenuJour) {
+  return Math.round(revenuJour * 365 * DUREE_CHAPITRE * TAUX_EPARGNE);
+}
+
+// ---------- Note de fin de vie : réussite dans la société mondialisée (/100) ----------
+const palier = (x, paliers) => { let p = paliers[0][1]; for (const [seuil, pts] of paliers) if (x >= seuil) p = pts; return p; };
+export const PALIERS_CARRIERE = [[0, 2], [3, 6], [10, 11], [30, 15], [60, 19], [150, 22], [300, 25]]; // meilleur revenu, $ / jour
+export const PALIERS_ARGENT = [[-Infinity, 0], [0, 2], [1000, 6], [10000, 11], [50000, 15], [100000, 20], [1000000, 25]]; // patrimoine final, $
+
+export function noteDeVie(me) {
+  const proches = me.proches || [];
+  const somme = type => proches.filter(p => p.type === type).reduce((a, p) => a + (+p.lien || 0), 0);
+  const carriere = palier(me.meilleurRevenu ?? me.revenuJour ?? 0, PALIERS_CARRIERE);
+  const argent = palier(me.jauges?.argent ?? 0, PALIERS_ARGENT);
+  const famille = Math.min(25, somme('famille'));
+  const social = Math.min(25, somme('social') + (+me.reputation || 0));
+  const reve = me.reveAccompli ? 5 : 0;
+  return { carriere, argent, famille, social, reve, total: Math.min(100, carriere + argent + famille + social + reve) };
+}
