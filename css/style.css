@@ -213,3 +213,7 @@ textarea.field { resize: vertical; }
 .tour { margin: 0; padding-left: 1.2rem; display: grid; gap: .4rem; }
 .nom-row { display: flex; gap: .5rem; align-items: center; }
 .nom-row .field { flex: 1; min-width: 0; }
+.scene-title { font-size: 1.15rem; margin: .25rem 0 0; }
+.scene-lieu { font-size: .8rem; color: var(--muted, inherit); opacity: .8; margin: .1rem 0 .4rem; }
+.scene-histoire { font-style: italic; border-left: 3px solid currentColor; padding-left: .6rem; opacity: .85; margin: .4rem 0; }
+.scene-enjeu { margin: .4rem 0; }

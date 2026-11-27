@@ -1,5 +1,6 @@
 import * as R from './rules.js';
 import { openStore } from './store.js';
+import * as SC from './scenes.js';
 
 // ---------- Utilitaires ----------
 function h(tag, attrs, ...kids) {
@@ -279,21 +280,29 @@ function renderScene() {
   const n = me.sitCount || 0;
   const sit = me.situation;
   const tirer = diceControl('1d20', res => {
-    const t = table.t[res.total];
     const d = R.derive(me);
-    const comp = t.comp === 'métier' ? d.metier?.comp : t.comp;
-    me.situation = { ...t, comp, n: res.total };
+    const t = SC.genererSituation(me, d, S.party, res.total);
+    me.situation = t;
     me.sitCount = n + 1;
-    Object.assign(S.act, { quoi: t.txt, carac: t.carac, dd: String(t.dd), domaine: t.dom, comp: d.competences.includes(comp) ? comp : '' });
+    me.sitVues = [...(me.sitVues || []), t.id].slice(-12);
+    if (me.etat?.[t.dom]) delete me.etat[t.dom];
+    Object.assign(S.act, { quoi: t.titre, carac: t.carac, dd: String(t.dd), domaine: t.dom, comp: d.competences.includes(t.comp) ? t.comp : '' });
     S.lastAction = null;
     saveMe(true); renderScene(); renderActionPanel();
-    log({ kind: 'situation', dice: res.dice, res: t.txt, dom: t.dom, dd: t.dd, manual: res.manual });
-  }, { label: 'Tirer une situation (1d20)' });
+    log({ kind: 'situation', dice: res.dice, res: t.titre, scene: t.scene, lieu: t.lieu, dom: t.dom, dd: t.dd, manual: res.manual });
+  }, { label: n ? 'Générer la situation suivante (1d20)' : 'Générer une situation (1d20)' });
+  const ajust = sit?.ajust?.length ? ' (' + sit.ajust.map(([v, r]) => `${v > 0 ? '+' : ''}${v} ${r}`).join(', ') + ')' : '';
   put(el,
     h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: `Ma situation · ${table.lab}` }),
       sit ? h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: sit.dd })) : null),
-    sit ? h('p', { class: 'scene-text', text: sit.txt }) : h('p', { class: 'scene-text muted', text: 'Tirez une situation : la table choisit ce que la vie vous réserve, avec sa caractéristique et sa difficulté.' }),
-    sit ? h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. ${S.party.solo ? 'Imaginez la scène et les autres personnages.' : 'Le joueur à votre gauche raconte la scène et joue les autres personnages.'}` }) : null,
+    sit ? [
+      h('h3', { class: 'scene-title', text: sit.titre || sit.txt }),
+      sit.lieu ? h('p', { class: 'scene-lieu mono', text: sit.lieu }) : null,
+      sit.histoire ? h('p', { class: 'scene-histoire', text: sit.histoire }) : null,
+      h('p', { class: 'scene-text', text: sit.scene || sit.txt }),
+      sit.enjeu ? h('p', { class: 'scene-enjeu' }, h('strong', { text: 'Enjeu : ' }), sit.enjeu) : null,
+      h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac} contre DD ${sit.dd}${ajust}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. ${S.party.solo ? 'Décidez de ce que tente votre personnage.' : 'Le joueur à votre gauche joue les autres personnages ; dites ce que vous tentez.'}` }),
+    ] : h('p', { class: 'scene-text muted', text: 'Générez une situation : le jeu écrit une scène à partir de toute votre fiche (époque, pays, milieu, métier, proches, coups durs récents), avec sa difficulté.' }),
     h('div', { class: 'roll-row' }, n < max ? tirer : null,
       h('span', { class: 'muted', text: `Situations ce chapitre : ${n} / ${max}` + (n >= max ? '. Terminez le chapitre dans « Mon personnage ».' : '') })),
   );
@@ -395,7 +404,7 @@ function critBlock(last) {
   const suivant = e && !attenteSurvie && !S.me?.mort ? h('div', { class: 'roll-row' },
     h('span', { class: 'muted', text: `Table ${e.nom === 'Spirale' || e.nom === 'Ascension' ? e.nom : (type === 'echec' ? 'des échecs' : 'des réussites') + ' critiques · ' + e.nom}` }),
     diceControl(e.spec, res => {
-      if (!last.crits.length && me) { me.serieCrit = { type, n: last.rang }; saveMe(true); }
+      if (!last.crits.length && me) { me.serieCrit = { type, n: last.rang }; (me.etat ||= {})[domaine] = type === 'echec' ? 'galere' : 'chance'; saveMe(true); }
       const entree = e.table[res.total];
       const c = { nom: e.nom, dice: res.dice, res: R.critTexte(entree), mort: entree?.mort || null };
       last.crits.push(c);
@@ -446,7 +455,8 @@ function renderJournal() {
     } else if (e.kind === 'survie' || e.kind === 'deces') {
       body = [h('p', {}, e.kind === 'deces' ? h('span', { class: 'badge out-galere', text: 'Décès' }) : h('span', { class: 'badge out-nette', text: 'Survie' }), ' ', chips(e.dice || []), ' ', e.text)];
     } else if (e.kind === 'situation') {
-      body = [h('p', {}, 'Situation ', chips(e.dice || []), ' → ', h('strong', { text: e.res }), h('span', { class: 'muted', text: ` (${e.dom}, DD ${e.dd})` }))];
+      body = [h('p', {}, 'Situation ', chips(e.dice || []), ' → ', h('strong', { text: e.res }), h('span', { class: 'muted', text: ` (${e.dom}, DD ${e.dd})` })),
+        e.scene ? h('p', { class: 'muted', text: (e.lieu ? e.lieu + '. ' : '') + e.scene }) : null];
     } else if (e.kind === 'critique') {
       body = [h('p', {}, h('span', { class: 'badge out-' + (e.type === 'echec' ? 'galere' : 'chance'), text: (e.type === 'echec' ? 'Échec critique' : 'Réussite critique') + ' · ' + e.domaine + (e.rang > 1 ? ` · série ${e.rang}` : '') }), ' ', chips(e.dice || [])),
         h('p', {}, h('strong', { text: e.res || '' }))];
