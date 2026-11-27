@@ -211,3 +211,5 @@ textarea.field { resize: vertical; }
 .comps { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .8rem; }
 .comps h3 { font: 700 1rem var(--font-display); margin: 0; }
 .tour { margin: 0; padding-left: 1.2rem; display: grid; gap: .4rem; }
+.nom-row { display: flex; gap: .5rem; align-items: center; }
+.nom-row .field { flex: 1; min-width: 0; }

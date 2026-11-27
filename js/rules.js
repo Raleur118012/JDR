@@ -1,3 +1,6 @@
+import * as MONDE from './monde.js';
+export { MONDE };
+
 // Règles de « Vies Ordinaires » v0.1 : tables et calculs, sans interface.
 
 export const CARACS = [
@@ -98,11 +101,14 @@ export const REVES = [null, 'Devenir propriétaire', 'Fonder une famille', 'Chan
 const pick = (table, n) => table.find(([max]) => n <= max)?.[1] ?? null;
 export const NAISSANCE = {
   sexe: { lab: 'Sexe', dice: '1d20', t: [[10, 'Femme'], [20, 'Homme']] },
-  region: { lab: 'Région de naissance', dice: '1d100', t: [[58, 'Asie'], [77, 'Afrique'], [90, 'Amériques'], [99, 'Europe'], [100, 'Océanie']] },
-  niveau: { lab: 'Niveau de vie de la famille', dice: '1d20', t: [[2, 'Extrême pauvreté (moins de 3 $ / jour)'], [16, 'Revenu modeste (3 à 30 $ / jour)'], [19, 'Confortable (plus de 30 $ / jour)'], [20, 'Aisé (les 5 % les plus riches)']] },
-  religion: { lab: 'Religion de la famille', dice: '1d100', t: [[29, 'Chrétienne'], [55, 'Musulmane'], [79, 'Sans religion'], [94, 'Hindoue'], [98, 'Bouddhiste'], [100, 'Autre (dont juive)']] },
+  region: { lab: 'Région de naissance', dice: '1d100', t: MONDE.REGIONS },
+  pays: { lab: 'Pays de naissance', dice: '1d100', special: 'pays' },
+  nationalite: { lab: 'Nationalité', dice: '1d100', special: 'nationalite' },
+  origineRegion: { lab: 'Région d\'origine des parents', dice: '1d100', t: MONDE.REGIONS, when: d => d.parentsEtrangers },
+  originePays: { lab: 'Pays d\'origine des parents', dice: '1d100', special: 'originePays', when: d => d.parentsEtrangers },
+  niveau: { lab: 'Niveau de vie de la famille', dice: '1d20', special: 'niveau' },
+  religion: { lab: 'Religion de la famille', dice: '1d100', special: 'religion' },
   lateralite: { lab: 'Latéralité', dice: '1d20', t: [[2, 'Gaucher'], [20, 'Droitier']] },
-  daltonisme: { lab: 'Daltonisme', dice: '1d100', special: 'daltonisme' },
   neuro: { lab: 'Particularité neurologique', dice: '1d100', t: [[1, 'Autisme'], [4, 'TDAH'], [100, 'Aucune']] },
   internet: { lab: 'Accès à Internet', dice: '1d20', t: [[15, 'Connecté'], [20, 'Hors ligne']] },
   don: { lab: 'Don inné (table de jeu)', dice: '1d20', t: [[14, 'Aucun don particulier'], [15, 'Oreille musicale'], [16, 'Mémoire visuelle'], [17, 'Endurance hors norme'], [18, 'Facilité pour les langues'], [19, 'Sens du contact'], [20, 'Deux dons au choix']] },
@@ -111,17 +117,48 @@ export const NEURO_EFFETS = {
   Autisme: 'Avantage sur une passion choisie, désavantage dans les situations sociales floues',
   TDAH: 'Avantage en situation d\'urgence, désavantage aux tâches longues et répétitives',
 };
+// Lieu et famille : chaque tirage dépend des précédents (région → pays → nationalité → niveau de vie, religion).
+export function lieu(ch) {
+  const r = k => ch.rolls?.[k]?.v ?? null;
+  const region = MONDE.regionDe(r('region'));
+  const pays = region ? MONDE.paysDe(region, r('pays')) : null;
+  const nat = MONDE.nationaliteDe(r('nationalite'));
+  const parentsEtrangers = nat === 'etrangere' || nat === 'double';
+  const oRegion = parentsEtrangers ? MONDE.regionDe(r('origineRegion')) : null;
+  const origine = oRegion && pays ? MONDE.paysDe(oRegion, r('originePays'), pays.nom) : null;
+  const famille = nat === 'pays' ? pays : origine; // pays d'où vient la famille (religion, noms)
+  return { region, pays, nat, parentsEtrangers, origine, famille };
+}
 export function naissanceResult(key, n, ch) {
   const t = NAISSANCE[key];
   if (n == null) return null;
-  if (t.special === 'daltonisme') {
-    const sexe = ch.rolls?.sexe?.v;
-    if (sexe == null) return null;
-    const homme = sexe > 10;
-    return (homme ? n <= 8 : n <= 1) ? 'Daltonien (rouge / vert)' : 'Vision des couleurs normale';
+  if (!t.special) return pick(t.t, n);
+  const L = lieu(ch);
+  switch (t.special) {
+    case 'pays': return L.pays ? L.pays.nom : null;
+    case 'nationalite':
+      if (!L.pays) return null;
+      if (L.nat === 'pays') return L.pays.nom;
+      if (!L.origine) return L.nat === 'double' ? 'Double nationalité (tirez l\'origine des parents)' : 'Étrangère (tirez l\'origine des parents)';
+      return L.nat === 'double' ? `${L.pays.nom} et ${L.origine.nom}` : `${L.origine.nom} (parents immigrés)`;
+    case 'originePays': return L.origine ? L.origine.nom : null;
+    case 'niveau': return L.pays ? pick(MONDE.NIVEAU_PAR_REVENU[L.pays.rev], n) : null;
+    case 'religion': return L.famille ? pick(MONDE.PROFILS_RELIGION[L.famille.rel], n) : null;
   }
-  return pick(t.t, n);
+  return null;
 }
+// Ce qu'il faut tirer avant un jet de naissance qui dépend d'un autre.
+export const PREALABLE = { pays: 'la région', nationalite: 'le pays', originePays: 'la région d\'origine', niveau: 'le pays', religion: 'la nationalité' };
+
+// Nom proposé dès que sexe, nationalité et religion sont connus.
+export function nomPossible(ch) {
+  const L = lieu(ch);
+  const sexe = naissanceResult('sexe', ch.rolls?.sexe?.v, ch);
+  const religion = naissanceResult('religion', ch.rolls?.religion?.v, ch);
+  if (!sexe || !L.famille || !religion) return null;
+  return { sexe, religion, cultPrenom: (L.nat === 'double' ? L.pays : L.famille).cult, cultNom: L.famille.cult };
+}
+export const genererNom = (ch, rnd) => { const p = nomPossible(ch); return p ? MONDE.genererNom(p, rnd) : null; };
 
 // ---------- Enfance : le milieu de naissance pèse sur chaque jet ----------
 // Modificateur de niveau de vie, ajouté aux jets d'enfance, de scolarité et d'études (valeur de jeu).
@@ -190,8 +227,8 @@ export const clamp20 = n => Math.max(1, Math.min(20, n));
 // Étapes de vie, dans l'ordre : chaque étape se débloque quand la précédente est tirée.
 const app = k => ({ key: k, lab: APPARENCE[k].lab, dice: APPARENCE[k].dice });
 export const STEPS = [
-  { id: 'naissance', titre: 'Naissance', age: 0, aide: 'Probabilités mondiales réelles : sur un d20 une face vaut 5 %, sur un d100 une face vaut 1 % (100 = « 00 »). Les 3d6 de caractéristiques sont le potentiel de départ ; l\'enfance les fera bouger. Tirez le sexe avant le daltonisme.',
-    slots: [...Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice })),
+  { id: 'naissance', titre: 'Naissance', age: 0, aide: 'Probabilités mondiales réelles : sur un d20 une face vaut 5 %, sur un d100 une face vaut 1 % (100 = « 00 »). Les 3d6 de caractéristiques sont le potentiel de départ ; l\'enfance les fera bouger. Tirez dans l\'ordre : région, pays, nationalité, puis niveau de vie et religion, qui dépendent du pays.',
+    slots: [...Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice, when: t.when })),
       ...CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6' }))] },
   { id: 'petite', titre: 'Petite enfance (0 à 5 ans)', age: 5, aide: 'Le jet de survie se fait au d100 selon le niveau de vie. L\'événement se lance au d20, plus le modificateur de niveau de vie.',
     slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, event: true }] },
@@ -210,6 +247,8 @@ const v = (ch, k) => ch.rolls?.[k]?.v ?? null;
 // Calcule tout ce qui découle des jets d'un personnage.
 export function derive(ch) {
   const d = { caracs: {}, mods: {}, complet: false };
+  d.lieu = lieu(ch);
+  d.parentsEtrangers = d.lieu.parentsEtrangers;
   const nivLab = v(ch, 'niveau') ? naissanceResult('niveau', v(ch, 'niveau'), ch) : null;
   const ori = nivLab ? NIVEAUX[nivLab] : null;
   d.origine = ori;
@@ -262,7 +301,7 @@ export function derive(ch) {
   d.competences = [...new Set([d.metier?.comp, ...(ch.compsInnees || []), ...(ch.comps || [])].filter(Boolean))];
   d.besoinChoix = !!(ori?.choix && !ori.choix.includes(ch.origineChoix));
   d.besoinChoixEv = EVENT_KEYS.some(k => d.events[k]?.choix && !ch.evChoix?.[k]);
-  d.stageDone = STEPS.map(st => st.slots.every(sl => v(ch, sl.key) != null));
+  d.stageDone = STEPS.map(st => st.slots.every(sl => (sl.when && !sl.when(d)) || v(ch, sl.key) != null));
   if (ch.age == null) d.age = STEPS.filter((st, i) => d.stageDone[i]).reduce((a, st) => Math.max(a, st.age), 0);
   d.complet = d.stageDone.every(Boolean) && !d.besoinChoix && !d.besoinChoixEv && (ch.comps || []).length === 3 && !d.mortEnfant;
   return d;

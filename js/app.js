@@ -470,6 +470,7 @@ function charTab() {
     me.rolls[slot.key] = { v: res.total, dice: res.dice, manual: res.manual };
     if (reroll) { me.rerollUsed = true; delete me.pendingReroll; }
     applySideEffects(me, slot);
+    if (!me.nom && !me.nomManuel) { const n = R.genererNom(me); if (n) { me.nom = n; toast('Nom tiré : ' + n); } }
     saveMe(true);
     rerender();
     const nd = R.derive(me);
@@ -480,7 +481,9 @@ function charTab() {
     h('h2', {}, 'Identité'),
     h('div', { class: 'form-grid' },
       h('div', {}, h('label', { for: 'c-nom', class: 'lab' }, 'Nom du personnage'),
-        h('input', { id: 'c-nom', class: 'field', maxlength: 60, value: me.nom || '', placeholder: 'Ex. Léo Martin', onchange: e => { me.nom = e.target.value.trim(); saveMe(); } })),
+        h('div', { class: 'nom-row' },
+          h('input', { id: 'c-nom', class: 'field', maxlength: 60, value: me.nom || '', placeholder: R.nomPossible(me) ? '' : 'Tiré au sort après sexe, nationalité et religion', onchange: e => { me.nom = e.target.value.trim(); me.nomManuel = !!me.nom; saveMe(); } }),
+          R.nomPossible(me) ? h('button', { class: 'btn small', type: 'button', onclick: () => { me.nom = R.genererNom(me); me.nomManuel = false; saveMe(true); rerender(); } }, 'Autre nom') : null)),
       h('div', {}, h('label', { for: 'c-joueur', class: 'lab' }, 'Joueur'),
         h('input', { id: 'c-joueur', class: 'field', maxlength: 40, value: me.joueur || '', onchange: e => { me.joueur = e.target.value.trim(); pref.set('pseudo', me.joueur); saveMe(); } })),
       h('div', { class: 'span2' }, h('label', { for: 'c-metier', class: 'lab' }, 'Métier précis et description libre'),
@@ -493,7 +496,7 @@ function charTab() {
     return h('section', { class: 'card step' + (locked ? ' locked' : '') },
       h('h2', {}, h('span', { class: 'step-n mono', text: i + 1 }), step.titre),
       h('p', { class: 'muted', text: locked ? (d.mortEnfant ? 'La vie s\'est arrêtée avant cette étape.' : 'Se débloque quand l\'étape précédente est entièrement tirée.') : step.aide }),
-      locked ? null : h('ul', { class: 'slots' }, step.slots.map(slot => {
+      locked ? null : h('ul', { class: 'slots' }, step.slots.filter(slot => !slot.when || slot.when(d)).map(slot => {
         const r = me.rolls[slot.key];
         const mod = slot.niv && d.nivMod ? h('span', { class: 'tag', text: `${R.fmtMod(d.nivMod)} niveau de vie` }) : null;
         const canJoker = r && !slot.event && !slot.noJoker && !me.rerollUsed && !me.pendingReroll && !d.mortEnfant;
@@ -564,8 +567,8 @@ function applySideEffects(me, slot) {
   me.comps = (me.comps || []).filter(c => !(me.compsInnees || []).includes(c));
 }
 
-function describeSlot(key, d) {
-  if (key in R.NAISSANCE && key !== 'daltonisme') return d.naissance[key] || '';
+function describeSlot(key, d, me = S.me) {
+  if (key in R.NAISSANCE) return d.naissance[key] || (me?.rolls?.[key] && R.PREALABLE[key] ? 'tirez d\'abord ' + R.PREALABLE[key] : '');
   if (R.CARACS.some(c => c.k === key)) return d.caracs[key] != null ? `${d.caracs[key]} (${R.fmtMod(d.mods[key])})` : '';
   switch (key) {
     case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
@@ -579,7 +582,6 @@ function describeSlot(key, d) {
     case 'survieEnfant': return d.mortEnfant == null ? 'tirez d\'abord le niveau de vie' : d.mortEnfant ? 'Décès dans la petite enfance' : 'Survit';
     case 'scolarite': return d.scolarite?.txt || '';
     case 'evPetite': case 'evEnfance': case 'evAdo': return d.events[key]?.txt || '';
-    case 'daltonisme': return d.naissance.daltonisme || 'tirez d\'abord le sexe';
     default: return d.apparence?.[key] || '';
   }
 }
@@ -593,8 +595,9 @@ function summaryCard(me, d) {
       h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
       h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),
     h('dl', { class: 'facts' },
-      fact('Naissance', [d.naissance.sexe, d.naissance.region && (d.naissance.sexe === 'Femme' ? 'née' : 'né') + ' en ' + d.naissance.region, d.naissance.niveau].filter(Boolean).join(' · ')),
-      fact('Corps et esprit', [d.naissance.lateralite, d.naissance.daltonisme, d.naissance.neuro && d.naissance.neuro !== 'Aucune' ? d.naissance.neuro + ' (' + R.NEURO_EFFETS[d.naissance.neuro] + ')' : null, d.naissance.don && d.naissance.don !== 'Aucun don particulier' ? 'Don : ' + d.naissance.don : null].filter(Boolean).join(' · ')),
+      fact('Naissance', [d.naissance.sexe, d.naissance.pays ? d.naissance.pays + ' (' + d.naissance.region + ')' : d.naissance.region, d.naissance.niveau].filter(Boolean).join(' · ')),
+      fact('Nationalité', d.naissance.nationalite),
+      fact('Corps et esprit', [d.naissance.lateralite, d.naissance.neuro && d.naissance.neuro !== 'Aucune' ? d.naissance.neuro + ' (' + R.NEURO_EFFETS[d.naissance.neuro] + ')' : null, d.naissance.don && d.naissance.don !== 'Aucun don particulier' ? 'Don : ' + d.naissance.don : null].filter(Boolean).join(' · ')),
       fact('Famille', [d.naissance.religion && 'Religion : ' + d.naissance.religion.toLowerCase(), d.naissance.internet].filter(Boolean).join(' · ')),
       fact('Niveau de vie', d.origine ? d.origine.court + (d.bonusTexte ? ' (' + d.bonusTexte + ')' : '') : null),
       fact('Apparence', Object.values(d.apparence).filter(Boolean).join(', ')),
@@ -639,7 +642,7 @@ function lifeCard(me, d) {
   if (me.mort) {
     return h('section', { class: 'card life' }, h('p', { class: 'eyebrow', text: 'Bilan de vie' }),
       h('h2', { text: `${me.nom || 'Le personnage'} est ${d.naissance.sexe === 'Femme' ? 'morte' : 'mort'} à ${me.mort.age} ans` }),
-      h('p', { class: 'muted', text: `Né${d.naissance.sexe === 'Femme' ? 'e' : ''} en ${d.naissance.region || '?'}, famille « ${niveau || '?'} ». Note de réussite dans la société mondialisée :` }),
+      h('p', { class: 'muted', text: `Né${d.naissance.sexe === 'Femme' ? 'e' : ''} : ${d.naissance.pays || d.naissance.region || '?'}, famille « ${niveau || '?'} ». Note de réussite dans la société mondialisée :` }),
       noteBlock(me));
   }
   const revenu = h('input', { id: 'v-revenu', class: 'field num', type: 'number', min: 0, step: 0.1, value: me.revenuJour ?? 0, onchange: e => {
@@ -721,7 +724,7 @@ function playersTab() {
     return h('article', { class: 'card sheet' },
       h('p', { class: 'eyebrow', text: (data.joueur || 'Joueur') + (id === S.uid ? ' · vous' : '') }),
       h('h2', { text: data.nom || 'Personnage sans nom' }),
-      h('p', { class: 'muted', text: [d.naissance.sexe, d.age && d.age + ' ans', d.naissance.region, d.origine?.court, d.metier?.lab, d.reve && 'rêve : ' + d.reve.toLowerCase()].filter(Boolean).join(' · ') }),
+      h('p', { class: 'muted', text: [d.naissance.sexe, d.age && d.age + ' ans', d.naissance.pays || d.naissance.region, d.origine?.court, d.metier?.lab, d.reve && 'rêve : ' + d.reve.toLowerCase()].filter(Boolean).join(' · ') }),
       data.notes ? h('p', { text: data.notes }) : null,
       h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
         h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' })))),
