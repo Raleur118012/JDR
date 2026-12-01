@@ -1,4 +1,6 @@
 import * as MONDE from './monde.js';
+import * as MET from './metiers.js';
+export { MET };
 export { MONDE };
 
 // Règles de « Vies Ordinaires » v0.1 : tables et calculs, sans interface.
@@ -86,7 +88,11 @@ export const METIERS = [null,
   { lab: 'Fonction publique et sécurité', ex: 'Policier, pompier, agent municipal', comp: 'Sang-froid sous pression', mult: 1.2 },
   { lab: 'Arts, culture et médias', ex: 'Musicien, journaliste, influenceur', comp: 'Créativité', mult: 1.0 },
   { lab: 'Cadre ou indépendant', ex: 'Manager, avocat, chef d\'entreprise', comp: 'Leadership', mult: 2.2 },
+  { lab: 'Agriculture et pêche', ex: 'Paysan, ouvrier agricole, pêcheur', comp: 'Jardinage', mult: 0.6 },
 ];
+// Année de naissance de la partie, connue de l'application (elle change les métiers possibles).
+let anneePartie = null;
+export const setAnneePartie = a => { anneePartie = a ?? null; };
 
 export const COMPETENCES = ['Cuisine', 'Conduite', 'Informatique', 'Sport', 'Bricolage', 'Langue étrangère', 'Musique',
   'Réseaux sociaux', 'Jardinage', 'Bonne mémoire des noms', 'Premiers secours', 'Débrouille', 'Négociation',
@@ -233,16 +239,63 @@ export const STEPS = [
   { id: 'petite', titre: 'Petite enfance (0 à 5 ans)', age: 5, aide: 'Le jet de survie se fait au d100 selon le niveau de vie. L\'événement se lance au d20, plus le modificateur de niveau de vie.',
     slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, event: true }] },
   { id: 'enfance', titre: 'Enfance (6 à 11 ans)', age: 11, aide: 'Scolarité et événement : d20 plus le modificateur de niveau de vie.',
-    slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, event: true }] },
+    slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, event: true },
+      { key: 'travailEnfance', lab: 'Travail des enfants', dice: '1d20', noJoker: true, when: d => d.precEnfance?.length >= 2 },
+      { key: 'metierEnfance', lab: 'Premier travail', dice: '1d20', when: d => d.travailEnfant }] },
   { id: 'ado', titre: 'Adolescence (12 à 17 ans)', age: 17, aide: 'Le corps et le caractère se fixent. Le niveau d\'études final se tire en dernier : 1d20 + ESP + niveau de vie + scolarité + événements.',
     slots: [app('taille'), app('silhouette'), app('cheveux'), app('style'), app('signe'), { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d6' },
-      { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, event: true }, { key: 'etudes', lab: 'Niveau d\'études atteint', dice: '1d20' }] },
-  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Le métier se tire, puis choisissez 3 compétences.',
-    slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' }, { key: 'metier', lab: 'Famille de métier', dice: '1d12' }] },
+      { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, event: true },
+      { key: 'travailAdo', lab: 'Travail avant 18 ans', dice: '1d20', noJoker: true, when: d => !d.travailEnfant && d.precAdo?.length >= 2 },
+      { key: 'metierAdo', lab: 'Premier travail', dice: '1d20', when: d => d.travailAdoOk },
+      { key: 'etudes', lab: 'Niveau scolaire en fin de lycée', dice: '1d20' }] },
+  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec le bac, un d20 décide entre travail et études supérieures. Le métier précis se tire au moment où le personnage commence à travailler, d\'après toute sa fiche ; il changera selon les situations. Choisissez ensuite 3 compétences.',
+    slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' },
+      { key: 'voie', lab: 'Après le bac : études ou travail', dice: '1d20', when: d => d.lyceeIdx === 2 },
+      { key: 'metier', lab: 'Métier', dice: '1d20', when: d => d.travail18 }] },
 ];
 export const ALL_SLOTS = STEPS.flatMap(s => s.slots);
 
 const v = (ch, k) => ch.rolls?.[k]?.v ?? null;
+
+// Après le bac (table de jeu) : score ≤ 9 travail, 10–15 études courtes, 16 et plus études longues.
+export const VOIES = [
+  { max: 9, k: 'travail', lab: 'Entrée directe dans le travail' },
+  { max: 15, k: 'courtes', lab: 'Études supérieures courtes (bac+2/3, premier emploi à 21 ans)', idx: 3, fin: 21 },
+  { max: Infinity, k: 'longues', lab: 'Études supérieures longues (bac+5, premier emploi à 23 ans)', idx: 4, fin: 23 },
+];
+// Événements qui comptent comme facteurs de précarité pour le travail des enfants.
+const EV_PRECAIRES = /Malnutrition|Perte d'un parent|Exil|Travail des enfants|pauvreté du foyer|Petit boulot|Parent à 16|Décrochage/;
+// Tout ce qui pèse sur le choix d'un métier : pays, époque, études, caractéristiques, compétences, don, Internet.
+export function facteursMetier(ch, d, age, extra = {}) {
+  const an = ch.annee ?? anneePartie;
+  return { rev: d.lieu.famille?.rev || 'II', anneeTravail: an != null ? an + age : 2000, etudes: d.etudesIdx ?? 0, mods: d.mods,
+    comps: [...(ch.compsInnees || []), ...(ch.comps || [])], don: naissanceResult('don', v(ch, 'don'), ch),
+    horsLigne: naissanceResult('internet', v(ch, 'internet'), ch) === 'Hors ligne',
+    famillePrecedente: d.travailPrecoce?.job.fam, ...extra };
+}
+// Travail des enfants : possible dès 2 facteurs de précarité réunis, après la petite enfance.
+function travailPrecoce(ch, d) {
+  const an = ch.annee ?? anneePartie;
+  const base = { niveau: d.origine?.court, rev: d.lieu.famille?.rev, annee: an };
+  const evs = k => (d.events[k] && EV_PRECAIRES.test(d.events[k].txt) ? [d.events[k].txt.split(' :')[0].toLowerCase()] : []);
+  if (d.scolarite && v(ch, 'evEnfance') != null) {
+    d.precEnfance = MET.precarite({ ...base, scolarite: d.scolarite.txt, events: [...evs('evPetite'), ...evs('evEnfance')] });
+    d.seuilEnfance = MET.seuilTravail(d.precEnfance.length, false);
+    if (v(ch, 'travailEnfance') != null) d.travailEnfant = v(ch, 'travailEnfance') <= d.seuilEnfance;
+  }
+  if (!d.travailEnfant && v(ch, 'evAdo') != null && d.precEnfance) {
+    d.precAdo = [...d.precEnfance, ...evs('evAdo')];
+    d.seuilAdo = MET.seuilTravail(d.precAdo.length, true);
+    if (v(ch, 'travailAdo') != null) d.travailAdoOk = v(ch, 'travailAdo') <= d.seuilAdo;
+  }
+  const key = d.travailEnfant ? 'metierEnfance' : d.travailAdoOk ? 'metierAdo' : null;
+  if (key && v(ch, key) != null) {
+    const age = d.travailEnfant ? 6 + (v(ch, 'travailEnfance') % 6) : 12 + (v(ch, 'travailAdo') % 6);
+    const f = { rev: base.rev || 'II', anneeTravail: an != null ? an + age : 2000, mods: d.mods, comps: ch.compsInnees || [] };
+    const job = MET.choisir(MET.candidats(f, { enfant: true }), v(ch, key));
+    d.travailPrecoce = { age, job, lab: MET.nomEmploi(job, naissanceResult('sexe', v(ch, 'sexe'), ch)) };
+  }
+}
 
 // Calcule tout ce qui découle des jets d'un personnage.
 export function derive(ch) {
@@ -279,19 +332,32 @@ export function derive(ch) {
   d.apparence = {};
   for (const [k, a] of Object.entries(APPARENCE)) d.apparence[k] = v(ch, k) ? a.t[v(ch, k)] : null;
   if (v(ch, 'scolarite') != null) d.scolarite = SCOLARITE.find(([max]) => clamp20(v(ch, 'scolarite') + d.nivMod) <= max)[1];
-  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes;
   if (v(ch, 'survieEnfant') != null && ori) d.mortEnfant = v(ch, 'survieEnfant') <= SURVIE_ENFANT[ori.court];
+  travailPrecoce(ch, d);
+  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes + (d.travailEnfant ? -4 : d.travailAdoOk ? -2 : 0);
   if (v(ch, 'etudes') != null && d.caracs.ESP != null) {
     d.etudesScore = v(ch, 'etudes') + d.mods.ESP + d.etudesBonus;
-    d.etudesIdx = etudesIndex(d.etudesScore);
-    d.etudes = ETUDES[d.etudesIdx];
+    d.lyceeIdx = Math.min(2, etudesIndex(d.etudesScore));
+    d.etudesIdx = d.lyceeIdx;
   }
-  d.metier = v(ch, 'metier') ? METIERS[v(ch, 'metier')] : null;
-  // Revenu en $ par jour : base du niveau de vie × métier × études (0,8 sans diplôme à 1,2 à bac+5).
-  if (ori && d.metier && d.etudesIdx != null) {
-    const parJour = ori.base * d.metier.mult * (0.8 + 0.1 * d.etudesIdx);
-    d.revenuJour = Math.round(parJour * 10) / 10;
-    d.salaire = Math.round(parJour * 30);
+  // Entrée dans la vie adulte : avec le bac, 1d20 + ESP + niveau de vie + avance au lycée − travail précoce − pays pauvre.
+  if (d.lyceeIdx === 2 && v(ch, 'voie') != null) {
+    d.voieMod = d.mods.ESP + d.nivMod + Math.max(0, Math.floor((d.etudesScore - 11) / 2)) - (d.travailPrecoce ? 3 : 0) - (d.lieu.famille?.rev === 'F' ? 2 : 0);
+    d.voieScore = v(ch, 'voie') + d.voieMod;
+    d.voie = VOIES.find(x => d.voieScore <= x.max);
+    if (d.voie.idx) { d.etudesIdx = d.voie.idx; d.finEtudes = d.voie.fin; }
+  }
+  if (d.etudesIdx != null) d.etudes = ETUDES[d.etudesIdx];
+  d.travail18 = d.lyceeIdx != null && (d.lyceeIdx < 2 || d.voie?.k === 'travail');
+  d.enEtudes = !!d.finEtudes && !ch.metierId;
+  // Métier précis : tiré au premier emploi, puis remplacé par ch.metierId quand les situations le changent.
+  d.job = ch.metierId ? MET.emploi(ch.metierId)
+    : d.travail18 && v(ch, 'metier') != null ? MET.choisir(MET.candidats(facteursMetier(ch, d, AGE_DEPART)), v(ch, 'metier') + d.nivMod) : null;
+  d.metier = d.job ? { ...METIERS[d.job.fam], lab: MET.nomEmploi(d.job, naissanceResult('sexe', v(ch, 'sexe'), ch)), famille: METIERS[d.job.fam].lab, mult: d.job.p } : null;
+  // Revenu en $ par jour : base du niveau de vie × métier × études (0,8 sans diplôme à 1,2 à bac+5) ; étudiant : 0,3 × base.
+  if (ori && d.etudesIdx != null && (d.job || d.enEtudes)) {
+    d.revenuJour = d.enEtudes ? Math.round(ori.base * 3) / 10 : MET.revenuJour(ori.base, d.job, d.etudesIdx);
+    d.salaire = Math.round(d.revenuJour * 30);
   }
   d.qualite = v(ch, 'qualite') ? QUALITES[v(ch, 'qualite')] : null;
   d.defaut = v(ch, 'defaut') ? DEFAUTS[v(ch, 'defaut')] : null;

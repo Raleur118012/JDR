@@ -22,7 +22,8 @@ export function contexte(me, d, party, rnd = Math.random) {
     religion: d.naissance?.religion || 'Sans religion',
     immigre: L.nat === 'etrangere', double: L.nat === 'double', origine: L.origine?.nom,
     niveau: d.origine?.court || 'Revenu modeste',
-    metier: d.metier?.lab || 'Sans emploi / en recherche', comp: d.metier?.comp,
+    metier: d.enEtudes ? 'Étudiant' : d.metier?.lab || 'Sans emploi, en recherche', famille: d.enEtudes ? 'Études' : d.metier?.famille || 'Sans emploi / en recherche', comp: d.metier?.comp,
+    etudiant: !!d.enEtudes,
     etudes: d.etudesIdx ?? 1,
     argent: me.jauges?.argent ?? 0, revenuJour: me.revenuJour ?? d.revenuJour ?? 5,
     sante: me.jauges?.sante ?? 10, moral: me.jauges?.moral ?? 10,
@@ -33,7 +34,7 @@ export function contexte(me, d, party, rnd = Math.random) {
   c.pauvre = c.niveau === 'Extrême pauvreté';
   c.riche = c.niveau === 'Aisé';
   c.aise = c.niveau === 'Confortable' || c.riche;
-  c.sansEmploi = c.metier.startsWith('Sans emploi');
+  c.sansEmploi = c.etudiant || c.metier.startsWith('Sans emploi');
   c.entre = (a, b) => c.annee != null && c.annee >= a && c.annee <= b;
   c.dans = (...regions) => regions.includes(c.region);
   c.enPays = (...noms) => noms.includes(c.pays);
@@ -107,7 +108,7 @@ export function epoque(c) {
 const T = (o) => ({ poids: 1, cond: () => true, ...o });
 export const SITUATIONS = [
   // --- Travail ---
-  T({ id: 'embauche', titre: 'Entretien d\'embauche', dom: 'Travail', carac: 'CHA', dd: 14, comp: 'métier', cond: c => c.age < 55,
+  T({ id: 'embauche', titre: 'Entretien d\'embauche', dom: 'Travail', carac: 'CHA', dd: 14, comp: 'métier', cond: c => c.age < 55 && !c.etudiant,
     poids: c => c.sansEmploi || c.etat.Travail === 'galere' ? 4 : 1,
     scene: c => `${c.sansEmploi ? 'Après des mois de recherche' : 'Vous voulez changer de place'}, une offre ${c.ville()} vous fait envie. ${c.pnj()} vous reçoit, survole votre parcours (${['sans diplôme', 'un CAP', 'le bac', 'deux ou trois ans d\'études', 'un bac+5'][c.etudes]}) et vous demande pourquoi vous plutôt qu'un autre.`,
     enjeu: c => `Réussite : le poste est à vous. Échec : une porte se ferme${c.sansEmploi ? ', et le compte en banque fond' : ''}.` }),
@@ -137,6 +138,16 @@ export const SITUATIONS = [
     scene: c => c.femme && c.annee < 1975
       ? `Le poste vous revient sur le papier, mais ${c.pnj('Homme')} vous explique qu'« une femme mariée devrait rester à la maison ». Votre mari doit même signer certains papiers à votre place.`
       : `Votre nom ou votre accent trahit vos origines${c.origine ? ' (' + c.origine + ')' : ''}. Le recruteur, ${c.pnj()}, devient soudain très pressé.` }),
+  // --- Études supérieures ---
+  T({ id: 'partiels', titre: 'Année décisive à l\'université', dom: 'Démarches', carac: 'ESP', dd: 14, cond: c => c.etudiant, poids: 5,
+    scene: c => `Les examens de fin d'année arrivent ${c.ville()}. ${c.pnj()}, en tête de promo, propose de réviser ensemble ; ${c.argent < c.revenuJour * 30 ? 'mais le job du soir vous prend toutes vos heures.' : 'mais les soirées étudiantes vous tentent aussi.'}`,
+    enjeu: () => 'Réussite : l\'année est validée, avec mention si c\'est net. Échec : redoublement, une année de plus sans salaire.' }),
+  T({ id: 'jobEtudiant', titre: 'Petit boulot étudiant', dom: 'Argent', carac: 'SFR', dd: 13, cond: c => c.etudiant && !c.riche, poids: 3,
+    scene: c => `Le loyer tombe dans dix jours. ${c.pnj()} cherche quelqu'un pour des services du soir ${c.ville()}, payés environ ${c.monnaie(10)} le mois. Les cours du matin, eux, ne bougent pas.`,
+    enjeu: () => 'Réussite : vous tenez les deux. Échec : les notes ou le compte en banque en pâtissent.' }),
+  T({ id: 'stage', titre: 'Stage dans une entreprise', dom: 'Travail', carac: 'CHA', dd: 14, cond: c => c.etudiant, poids: 3,
+    scene: c => `Un stage de fin d'études chez ${c.pnj()}, qui recrute parfois ses stagiaires. On vous confie un vrai dossier dès la première semaine.`,
+    enjeu: () => 'Réussite : une promesse d\'embauche pour la fin des études. Échec : une ligne sur le CV, sans plus.' }),
   // --- Argent ---
   T({ id: 'logement', titre: 'Trouver un logement', dom: 'Argent', carac: 'CHA', dd: 13, cond: c => c.age < 45,
     scene: c => `Vous devez quitter ${c.age < 25 ? 'la maison familiale' : 'votre logement'}. Les visites s'enchaînent ${c.ville()} ; ${c.pnj()} exige ${c.aise ? 'trois fiches de paie et un garant' : 'trois mois d\'avance en liquide'}. Il y a déjà dix candidats.` }),
@@ -169,7 +180,7 @@ export const SITUATIONS = [
   T({ id: 'fete', titre: 'Une fête la veille d\'un jour important', dom: 'Santé', carac: 'SFR', dd: 13, cond: c => c.age < 35,
     scene: c => `${c.proche('social') || c.pnj()} insiste : « Juste un verre ! » Demain, ${c.sansEmploi ? 'un entretien' : 'une grosse journée'}. La musique est déjà forte.` }),
   T({ id: 'chronique', titre: 'Douleurs qui ne passent plus', dom: 'Santé', carac: 'FOR', dd: 13, comp: 'Sport', cond: c => c.age >= 45,
-    scene: c => `Le dos, les genoux, le souffle : ${c.age} ans, ça se sent. ${['Bâtiment et artisanat', 'Transport et logistique', 'Restauration et hôtellerie'].includes(c.metier) ? 'Votre métier physique n\'arrange rien.' : 'Rester assis toute la journée n\'aide pas.'}` }),
+    scene: c => `Le dos, les genoux, le souffle : ${c.age} ans, ça se sent. ${['Bâtiment et artisanat', 'Transport et logistique', 'Restauration et hôtellerie'].includes(c.famille) ? 'Votre métier physique n\'arrange rien.' : 'Rester assis toute la journée n\'aide pas.'}` }),
   T({ id: 'rechute', titre: 'Se relever après le coup dur', dom: 'Santé', carac: 'SFR', dd: 15, cond: c => c.etat.Santé === 'galere' || c.sante < 6, poids: 5,
     scene: c => `Depuis votre dernier problème de santé, rien n'est comme avant. ${c.proche() ? c.proche() + ' vous pousse à vous soigner sérieusement.' : 'Vous êtes seul' + c.e + ' face aux rendez-vous médicaux.'}` }),
   // --- Relations ---
@@ -230,7 +241,7 @@ export const SITUATIONS = [
   T({ id: 'crise08', titre: 'La crise de 2008', dom: 'Argent', carac: 'SFR', dd: 15, poids: 4, cond: c => c.entre(2008, 2011) && c.dans('Amériques', 'Europe'),
     scene: c => `Les banques vacillent, ${c.argent > c.revenuJour * 60 ? 'vos placements ont perdu un tiers' : 'les licenciements tombent autour de vous'}. ${c.pnj()} a perdu sa maison le mois dernier.` }),
   T({ id: 'covid', titre: 'Confinement', dom: 'Relations', carac: 'SFR', dd: 13, poids: 5, cond: c => c.entre(2020, 2021),
-    scene: c => `Tout le monde enfermé. ${['Santé et social', 'Transport et logistique', 'Commerce et vente'].includes(c.metier) ? 'Vous, vous continuez à travailler en première ligne, avec la peur de rapporter le virus.' : c.rev === 'F' ? 'Sans travail possible, il n\'y a plus rien à manger à la fin de la semaine.' : 'Les journées se ressemblent, le moral s\'effrite.'}` }),
+    scene: c => `Tout le monde enfermé. ${['Santé et social', 'Transport et logistique', 'Commerce et vente'].includes(c.famille) ? 'Vous, vous continuez à travailler en première ligne, avec la peur de rapporter le virus.' : c.rev === 'F' ? 'Sans travail possible, il n\'y a plus rien à manger à la fin de la semaine.' : 'Les journées se ressemblent, le moral s\'effrite.'}` }),
   T({ id: 'sida', titre: 'Le test', dom: 'Santé', carac: 'SFR', dd: 14, poids: 3, cond: c => c.entre(1985, 2005) && c.dans('Afrique') && c.age < 50,
     scene: c => `${c.pnj()}, un ami, est mort « d'une longue maladie ». Au dispensaire, on vous propose un test. Personne n'en parle à voix haute.` }),
   T({ id: 'independance', titre: 'L\'indépendance', dom: 'Démarches', carac: 'CHA', dd: 13, poids: 4, cond: c => c.entre(1957, 1966) && c.dans('Afrique') && c.age < 40,
@@ -303,6 +314,9 @@ export function genererSituation(me, d, party, n, rnd = Math.random) {
 // Trois réponses par situation : prudente, mesurée, audacieuse [texte, caractéristique].
 const R3 = (ton, p, m, a) => ({ ton, r: [p, m, a] });
 export const REPONSES = {
+  partiels: { ton: 'quotidien', r: [['Réviser seul le minimum', 'SFR'], ['Suivre le groupe de travail', 'ESP'], ['Viser la mention en sacrifiant tout le reste', 'ESP']] },
+  jobEtudiant: { ton: 'quotidien', r: [['Quelques heures le week-end', 'SFR'], ['Un vrai mi-temps', 'FOR'], ['Deux jobs en même temps', 'FOR']] },
+  stage: { ton: 'quotidien', r: [['Faire ce qu\'on vous demande', 'SFR'], ['Proposer une idée', 'ESP'], ['Demander directement un poste', 'CHA']] },
   embauche: R3('chance', ['Réciter un parcours sans fausse note', 'ESP'], ['Raconter honnêtement ce que vous savez faire', 'CHA'], ['Négocier salaire et conditions dès le premier entretien', 'CHA']),
   heures: R3('quotidien', ['Serrer les dents et tout accepter', 'SFR'], ['Accepter, mais poser vos limites', 'CHA'], ['Refuser et entraîner les collègues avec vous', 'CHA']),
   augmentation: R3('chance', ['Demander une prime ponctuelle', 'CHA'], ['Présenter vos résultats et demander 10 %', 'INT'], ['Menacer de partir chez un concurrent', 'CHA']),

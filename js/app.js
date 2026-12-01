@@ -208,6 +208,7 @@ function setStatus(msg) {
 }
 
 function renderParty() {
+  R.setAnneePartie(S.party?.annee);
   document.title = S.party.name + ' · Vies Ordinaires';
   // Partie créée avant la v0.7 : on tire l'année une fois pour tout le monde.
   if (S.party.annee == null && !S.anneeDemandee) {
@@ -275,6 +276,21 @@ function renderScene() {
     put(el, h('p', { class: 'scene-text muted', text: me.mort ? 'Votre personnage est décédé. Vous pouvez créer un nouveau personnage.' : 'Terminez la création de votre personnage (onglet « Mon personnage ») pour commencer à vivre ses situations.' }));
     return;
   }
+  const dNow = R.derive(me);
+  if (dNow.enEtudes && (me.age ?? R.AGE_DEPART) >= dNow.finEtudes) {
+    put(el, h('p', { class: 'eyebrow', text: `${me.age} ans · fin des études` }),
+      h('h2', { class: 'scene-title', text: 'Premier emploi' }),
+      h('p', { class: 'scene-text', text: `Diplôme en poche (${dNow.etudes}), il faut maintenant travailler. Le d20 choisit parmi les métiers possibles pour votre fiche (études, pays, époque, caractéristiques, compétences), du moins bien payé au mieux payé, plus votre niveau de vie (${R.fmtMod(dNow.nivMod)}) pour le réseau familial${me.bonusEmploi ? ` et +${me.bonusEmploi} pour la promesse d'embauche du stage` : ''}.` }),
+      h('div', { class: 'roll-row' }, diceControl('1d20', async res => {
+        const f = R.facteursMetier(me, dNow, me.age);
+        const job = R.MET.choisir(R.MET.candidats(f), res.total + dNow.nivMod + (me.bonusEmploi || 0));
+        delete me.bonusEmploi;
+        changerMetier(me, job, me.age);
+        saveMe(true); renderScene(); renderTab();
+        await log({ kind: 'creation', lab: 'Premier emploi', dice: res.dice, res: R.derive(me).metier?.lab, manual: res.manual });
+      }, { label: 'Tirer le premier emploi (1d20)' })));
+    return;
+  }
   const n = me.sitCount || 0;
   const sit = me.situation;
   const max = me.sitMax ?? null;
@@ -298,7 +314,8 @@ function renderScene() {
   }, { label: n ? 'Situation suivante (1d20)' : 'Lancer le d20 de situation' });
 
   // Pas encore de situation dans ce chapitre, ou la précédente est jouée.
-  if (!sit || (sit.fait && !fini)) {
+  const resultatAffiche = sit?.fait && S.sitRoll && S.sitRoll.quoi.startsWith(sit.titre);
+  if (!sit || (sit.fait && !fini && !resultatAffiche)) {
     put(el, tete,
       sit?.fait ? resumeSituation(sit) : null,
       h('p', { class: 'scene-text muted', text: n ? 'Lancez le d20 pour la situation suivante.' : 'Lancez le d20 : un résultat moyen ouvre un chapitre riche en situations du quotidien ; un résultat extrême, une seule épreuve ou une grande chance.' }),
@@ -312,7 +329,7 @@ function renderScene() {
     h('p', { class: 'scene-text', text: sit.scene || sit.txt }),
     sit.enjeu ? h('p', { class: 'scene-enjeu' }, h('strong', { text: 'Enjeu : ' }), sit.enjeu) : null,
   ];
-  if (sit.fait && fini) {
+  if (sit.fait && fini && !resultatAffiche) {
     put(el, tete, resumeSituation(sit),
       h('p', { class: 'scene-text', text: 'Ce chapitre de vie est terminé.' }),
       h('button', { class: 'btn primary', type: 'button', onclick: () => { S.tab = 'perso'; pref.set('tab', 'perso'); renderParty(); } }, 'Faire le bilan du chapitre'));
@@ -337,6 +354,16 @@ function renderScene() {
     const effet = r.k === 'prudente' ? 'Effets réduits de moitié (réponse prudente).' : r.k === 'audacieuse' ? 'Effets doublés (réponse audacieuse).' : '';
     S.sitRoll = { kind: 'action', quoi: `${sit.titre} : ${r.quoi}`, carac: r.carac, mod, comp, adv: 'normal', dice: res.dice, kept, total, dd: r.ddFinal, out: { k: out.k, lab: out.lab }, txt: [out.txt, effet].filter(Boolean).join(' '), domaine: sit.dom, niveau: r.k, manual: res.manual, etincelle: !!etincelle };
     sit.fait = { k: out.k, lab: out.lab, total, niveau: r.lab };
+    const ev = R.MET.evolution({ sit, out: out.k, niveau: r.k, kept, job: d.job, f: R.facteursMetier(me, d, me.age ?? R.AGE_DEPART) });
+    if (sit.id === 'stage' && ['chance', 'nette', 'reussite'].includes(out.k)) { me.bonusEmploi = out.k === 'chance' ? 6 : 3; S.sitRoll.txt += ` Promesse d'embauche : +${me.bonusEmploi} au tirage du premier emploi.`; }
+    if (ev && !d.enEtudes) {
+      const avant = d.metier?.lab || 'sans emploi';
+      changerMetier(me, ev.job, me.age);
+      const apres = R.derive(me).metier?.lab;
+      S.sitRoll.txt += ` ${ev.txt} : ${avant} → ${apres} (${me.revenuJour.toLocaleString('fr-FR')} $ / jour).`;
+      sit.fait.metier = `${avant} → ${apres}`;
+      log({ kind: 'chapitre', text: `${me.nom || 'Le personnage'} : ${ev.txt.toLowerCase()}, ${avant} → ${apres}.` });
+    }
     saveMe(true); renderScene();
     const { txt, ...entry } = S.sitRoll;
     await log(entry);
@@ -605,11 +632,20 @@ function charTab() {
       h('h2', {}, 'Vie adulte'),
       h('p', { class: 'muted', text: d.complet ? 'Votre personnage a 18 ans. Validez pour calculer ses jauges et commencer sa vie adulte.' : d.mortEnfant ? 'Ce personnage n\'a pas survécu à la petite enfance. Vous pouvez en créer un autre.' : `Étape en cours : ${R.STEPS[Math.max(0, d.stageDone.findIndex(x => !x))]?.titre || 'compétences et choix'}. Il reste des jets ou des choix à faire.` }),
       h('button', { class: 'btn primary', type: 'button', disabled: !d.complet, onclick: () => {
-        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; me.age = R.AGE_DEPART; me.revenuJour ??= d.revenuJour; me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, d.revenuJour || 0); me.proches ||= []; me.reputation ??= 0; saveMe(true); rerender();
+        me.done = true; me.jauges = R.jaugesInitiales(d); me.salaire = d.salaire; me.age = R.AGE_DEPART; me.revenuJour ??= d.revenuJour; me.annee ??= S.party?.annee; if (d.job && !me.metierHist) me.metierHist = [{ age: R.AGE_DEPART, id: d.job.id }]; me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, d.revenuJour || 0); me.proches ||= []; me.reputation ??= 0; saveMe(true); rerender();
         toast('Fiche validée.');
       } }, 'Valider mon personnage')));
 
   return h('div', { class: 'perso' }, ident, summaryCard(me, d), finish, (me.done || me.mort) ? lifeCard(me, d) : null, steps);
+}
+
+// Nouveau métier : revenu recalculé, meilleur revenu et historique mis à jour.
+function changerMetier(me, job, age) {
+  me.metierId = job.id;
+  const d = R.derive(me);
+  me.revenuJour = d.revenuJour ?? me.revenuJour;
+  me.meilleurRevenu = Math.max(me.meilleurRevenu || 0, me.revenuJour || 0);
+  (me.metierHist ||= []).push({ age: age ?? R.AGE_DEPART, id: job.id });
 }
 
 // Effets qui modifient la fiche au moment du jet : parents, proches, compétences, décès précoce.
@@ -621,6 +657,7 @@ function applySideEffects(me, slot) {
     me.parentsAjoutes = true;
   }
   if (slot.key === 'survieEnfant' && d.mortEnfant) me.mort = { age: Math.floor(Math.random() * 5) };
+  if ((slot.key === 'metierEnfance' || slot.key === 'metierAdo') && d.travailPrecoce) me.compsInnees = [...new Set([...(me.compsInnees || []), 'Débrouille'])];
   const eff = slot.event ? d.events[slot.key] : null;
   if (!eff) return;
   if (eff.proche) me.proches.push({ ...eff.proche });
@@ -638,8 +675,12 @@ function describeSlot(key, d, me = S.me) {
     case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
     case 'age': return d.age ? d.age + ' ans' : '';
     case 'famille': return d.famille || '';
-    case 'etudes': return d.etudes ? `${d.etudes} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours)` : '';
-    case 'metier': return d.metier ? d.metier.lab : '';
+    case 'etudes': return d.lyceeIdx != null ? `${R.ETUDES[d.lyceeIdx]} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours ; le bac s'obtient à 11)` : '';
+    case 'voie': return d.voie ? `${d.voie.lab} (score ${d.voieScore}, dont ${R.fmtMod(d.voieMod)})` : '';
+    case 'metier': return d.metier ? `${d.metier.lab} (${d.metier.famille})` : '';
+    case 'travailEnfance': return d.travailEnfant == null ? '' : `${d.travailEnfant ? 'Doit travailler' : 'Reste un enfant'} (${d.seuilEnfance} ou moins ; facteurs : ${d.precEnfance.join(', ')})`;
+    case 'travailAdo': return d.travailAdoOk == null ? '' : `${d.travailAdoOk ? 'Doit travailler' : 'Pas de travail'} (${d.seuilAdo} ou moins ; facteurs : ${d.precAdo.join(', ')})`;
+    case 'metierEnfance': case 'metierAdo': return d.travailPrecoce ? `${d.travailPrecoce.lab}, dès ${d.travailPrecoce.age} ans (études −${d.travailEnfant ? 4 : 2}, compétence Débrouille)` : '';
     case 'qualite': return d.qualite || '';
     case 'defaut': return d.defaut || '';
     case 'reve': return d.reve || '';
@@ -654,7 +695,7 @@ function summaryCard(me, d) {
   return h('section', { class: 'card sheet' },
     h('p', { class: 'eyebrow', text: 'Fiche' }),
     h('h2', { text: me.nom || 'Personnage sans nom' }),
-    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, R.generation(S.party?.annee)?.nom, d.age && d.age + ' ans', d.famille, d.metier?.lab, d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
+    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, R.generation(S.party?.annee)?.nom, d.age && d.age + ' ans', d.famille, d.enEtudes ? 'étudiant' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ` (jusqu'à ${d.finEtudes} ans)` : d.metier?.lab, d.travailPrecoce && 'travaille depuis ' + d.travailPrecoce.age + ' ans', d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
     h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
       h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
       h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),
