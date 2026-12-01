@@ -324,9 +324,9 @@ export function keptDie(dice, adv) {
   return adv === 'avantage' ? Math.max(...dice) : Math.min(...dice);
 }
 
-export function outcome(nat, total, dd) {
-  if (nat === 20) return { k: 'chance', lab: 'Réussite critique', txt: 'Réussite totale. Tirez 1d20 sur la table des réussites critiques du domaine.' };
-  if (nat === 1) return { k: 'galere', lab: 'Échec critique', txt: 'Échec grave. Tirez 1d20 sur la table des échecs critiques du domaine : les conséquences sont durables.' };
+export function outcome(nat, total, dd, large = false) {
+  if (nat === 20 || (large && nat === 19)) return { k: 'chance', lab: 'Réussite critique', txt: 'Réussite totale. Tirez 1d20 sur la table des réussites critiques du domaine.' };
+  if (nat === 1 || (large && nat === 2)) return { k: 'galere', lab: 'Échec critique', txt: 'Échec grave. Tirez 1d20 sur la table des échecs critiques du domaine : les conséquences sont durables.' };
   if (total >= dd + 5) return { k: 'nette', lab: 'Réussite nette', txt: 'Sans contrepartie.' };
   if (total >= dd) return { k: 'reussite', lab: 'Réussite', txt: 'C\'est fait.' };
   if (total >= dd - 4) return { k: 'prix', lab: 'Réussite à un prix', txt: 'C\'est fait, mais ça coûte (temps, argent, Moral, une relation), ou échec simple au choix du joueur.' };

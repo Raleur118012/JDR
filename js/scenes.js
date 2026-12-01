@@ -278,19 +278,96 @@ export function possibles(c) {
 // n : résultat du d20 (1 à 20) qui choisit parmi les situations possibles, au prorata de leur poids.
 export function genererSituation(me, d, party, n, rnd = Math.random) {
   const c = contexte(me, d, party, rnd);
-  let l = possibles(c);
-  if (!l.length) { c.vues = new Set(); l = possibles(c); }
+  let tous = possibles(c);
+  if (!tous.length) { c.vues = new Set(); tous = possibles(c); }
+  const ton = tonDe(n);
+  let l = tous.filter(x => (REPONSES[x.t.id]?.ton || 'quotidien') === ton);
+  if (!l.length) l = tous;
   const tot = l.reduce((a, x) => a + x.w, 0);
-  let x = ((n - 1) + rnd()) / 20 * tot, pick = l[l.length - 1].t;
+  let x = rnd() * tot, pick = l[l.length - 1].t;
   for (const e of l) { if ((x -= e.w) < 0) { pick = e.t; break; } }
   const aj = ajustements(pick, c);
   const dd = Math.max(5, Math.min(25, pick.dd + aj.reduce((s, [v]) => s + v, 0)));
   const comp = pick.comp === 'métier' ? c.comp : pick.comp;
   const lieu = [c.pays, c.annee].filter(Boolean).join(', ');
   return {
-    id: pick.id, titre: pick.titre, txt: pick.titre, dom: pick.dom, carac: pick.carac, dd, ddBase: pick.dd, ajust: aj, comp, n,
+    id: pick.id, ton, titre: pick.titre, txt: pick.titre, dom: pick.dom, carac: pick.carac, dd, ddBase: pick.dd, ajust: aj, comp, n,
     lieu, histoire: contexteHistorique(c), epoque: epoque(c),
     scene: majuscules(pick.scene(c).replace(/\s+/g, ' ').trim()),
     enjeu: pick.enjeu ? pick.enjeu(c) : null,
   };
 }
+
+// ---------- Ton et réponses ----------
+// ton : 'crise' (tirée sur un d20 de 1 à 3), 'chance' (18 à 20) ou 'quotidien' (4 à 17).
+// Trois réponses par situation : prudente, mesurée, audacieuse [texte, caractéristique].
+const R3 = (ton, p, m, a) => ({ ton, r: [p, m, a] });
+export const REPONSES = {
+  embauche: R3('chance', ['Réciter un parcours sans fausse note', 'ESP'], ['Raconter honnêtement ce que vous savez faire', 'CHA'], ['Négocier salaire et conditions dès le premier entretien', 'CHA']),
+  heures: R3('quotidien', ['Serrer les dents et tout accepter', 'SFR'], ['Accepter, mais poser vos limites', 'CHA'], ['Refuser et entraîner les collègues avec vous', 'CHA']),
+  augmentation: R3('chance', ['Demander une prime ponctuelle', 'CHA'], ['Présenter vos résultats et demander 10 %', 'INT'], ['Menacer de partir chez un concurrent', 'CHA']),
+  collegue: R3('quotidien', ['Laisser passer et garder des preuves', 'ESP'], ['Lui en parler seul à seul', 'CHA'], ['Le recadrer devant toute l\'équipe', 'CHA']),
+  restructuration: R3('crise', ['Faire profil bas et redoubler d\'efforts', 'SFR'], ['Défendre votre poste auprès de la direction', 'CHA'], ['Négocier un départ avec une grosse indemnité', 'INT']),
+  reve: R3('chance', ['Y aller à côté de votre emploi', 'SFR'], ['Prendre un congé pour tenter le coup', 'CHA'], ['Tout quitter pour votre rêve', 'CHA']),
+  reconversion: R3('quotidien', ['Se former le soir sans rien lâcher', 'SFR'], ['Faire une formation financée', 'ESP'], ['Démissionner et repartir de zéro', 'INT']),
+  techno: R3('quotidien', ['Apprendre le minimum avec un collègue', 'SFR'], ['Suivre la formation sérieusement', 'ESP'], ['Devenir l\'expert de l\'équipe', 'INT']),
+  informel: R3('quotidien', ['Prendre ce qu\'on vous donne', 'SFR'], ['Se placer devant et montrer vos bras', 'FOR'], ['Proposer au chef de chantier de recruter pour lui', 'CHA']),
+  discrimination: R3('crise', ['Encaisser et chercher ailleurs', 'SFR'], ['Insister calmement sur vos compétences', 'CHA'], ['Dénoncer publiquement la discrimination', 'CHA']),
+  logement: R3('quotidien', ['Prendre un logement plus petit et plus loin', 'SFR'], ['Monter un dossier impeccable', 'ESP'], ['Convaincre le propriétaire de vous choisir, vous', 'CHA']),
+  finmois: R3('quotidien', ['Se priver de tout jusqu\'à la paie', 'SFR'], ['Demander un délai pour une facture', 'CHA'], ['Emprunter pour tenir', 'CHA']),
+  arnaque: R3('crise', ['Raccrocher et ne rien faire', 'ESP'], ['Vérifier par vous-même avant tout', 'INT'], ['Faire semblant de jouer le jeu pour piéger l\'escroc', 'INT']),
+  achat: R3('quotidien', ['Payer le prix demandé pour en finir', 'SFR'], ['Marchander poliment', 'CHA'], ['Faire baisser le prix de moitié', 'CHA']),
+  dette: R3('crise', ['Rembourser petit à petit en se privant', 'SFR'], ['Négocier un échéancier', 'CHA'], ['Refuser de payer et tenir tête', 'SFR']),
+  placement: R3('chance', ['Placer une petite somme', 'ESP'], ['Se renseigner, puis investir le quart', 'INT'], ['Tout miser', 'INT']),
+  heritage: R3('quotidien', ['Renoncer à votre part pour avoir la paix', 'SFR'], ['Négocier un partage équitable', 'CHA'], ['Prendre un avocat et tout réclamer', 'INT']),
+  remittance: R3('quotidien', ['Envoyer ce que vous pouvez', 'SFR'], ['Fixer une somme régulière', 'ESP'], ['Envoyer beaucoup et vous serrer la ceinture', 'SFR']),
+  maladie: R3('crise', ['Se reposer et attendre', 'FOR'], ['Aller consulter', 'ESP'], ['Continuer à travailler malgré tout', 'FOR']),
+  bilan: R3('crise', ['Suivre le traitement à la lettre', 'SFR'], ['Changer d\'hygiène de vie', 'SFR'], ['Ignorer l\'avertissement', 'FOR']),
+  accident: R3('crise', ['Freiner à fond', 'ADR'], ['Garder son sang-froid et éviter l\'obstacle', 'ADR'], ['Accélérer pour passer', 'ADR']),
+  fete: R3('quotidien', ['Rester à la maison', 'SFR'], ['Passer une heure, puis rentrer', 'SFR'], ['Faire la fête jusqu\'au bout', 'FOR']),
+  chronique: R3('quotidien', ['Ralentir le rythme', 'SFR'], ['Se soigner et faire du sport', 'FOR'], ['Serrer les dents et continuer comme avant', 'FOR']),
+  rechute: R3('crise', ['Suivre tous les soins', 'SFR'], ['Demander de l\'aide aux proches', 'CHA'], ['Reprendre une vie normale trop vite', 'FOR']),
+  rencontre: R3('chance', ['Rester discret et écouter', 'ESP'], ['Être vous-même', 'CHA'], ['Déclarer vos sentiments dès ce soir', 'CHA']),
+  mariage: R3('quotidien', ['Accepter pour ne pas fâcher la famille', 'SFR'], ['Demander du temps pour faire connaissance', 'CHA'], ['Refuser et choisir vous-même', 'SFR']),
+  parent: R3('chance', ['Tout préparer avec prudence', 'ESP'], ['Organiser la vie à deux autour du bébé', 'SFR'], ['Changer de vie pour l\'enfant (logement, travail)', 'CHA']),
+  couple: R3('crise', ['Laisser passer l\'orage', 'SFR'], ['Parler franchement', 'CHA'], ['Poser un ultimatum', 'CHA']),
+  parentage: R3('quotidien', ['Partager la charge avec la famille', 'CHA'], ['Organiser une aide à domicile', 'ESP'], ['L\'accueillir chez vous', 'SFR']),
+  ami: R3('quotidien', ['L\'écouter au téléphone', 'CHA'], ['Aller le voir tout de suite', 'SFR'], ['L\'héberger chez vous le temps qu\'il faudra', 'CHA']),
+  deuil: R3('crise', ['Se retirer et pleurer en silence', 'SFR'], ['Organiser les obsèques et soutenir la famille', 'ESP'], ['Se jeter dans le travail pour oublier', 'SFR']),
+  reconcil: R3('quotidien', ['Envoyer un message prudent', 'ESP'], ['Proposer de se voir', 'CHA'], ['Débarquer et tout mettre sur la table', 'CHA']),
+  religion: R3('quotidien', ['Faire acte de présence', 'SFR'], ['Aider et apaiser les tensions', 'CHA'], ['Régler enfin le vieux conflit à table', 'CHA']),
+  grandparent: R3('chance', ['Garder le bébé de temps en temps', 'SFR'], ['Trouver un rythme qui convient à tous', 'CHA'], ['Tout donner pour vos petits-enfants', 'FOR']),
+  papiers: R3('quotidien', ['Revenir avec tous les papiers possibles', 'ESP'], ['Se faire aider par une association', 'CHA'], ['Exiger un responsable et faire valoir vos droits', 'CHA']),
+  examen: R3('chance', ['Réviser le strict nécessaire', 'ESP'], ['Réviser chaque soir', 'ESP'], ['Tout arrêter pour réviser jour et nuit', 'INT']),
+  aide: R3('quotidien', ['Remplir le dossier comme on peut', 'ESP'], ['Se faire aider pour le dossier', 'CHA'], ['Réclamer toutes les aides possibles', 'INT']),
+  police: R3('quotidien', ['Rester poli et obéir', 'SFR'], ['Rester calme et connaître vos droits', 'INT'], ['Protester et filmer', 'CHA']),
+  voisin: R3('quotidien', ['Laisser tomber', 'SFR'], ['Proposer une médiation', 'CHA'], ['Porter plainte', 'ESP']),
+  retraite: R3('quotidien', ['Accepter ce qu\'on vous donne', 'SFR'], ['Rassembler les preuves de vos années de travail', 'ESP'], ['Contester jusqu\'au tribunal', 'INT']),
+  guerre: R3('crise', ['Se cacher et attendre la fin', 'SFR'], ['Faire ce qu\'on attend de vous en restant prudent', 'SFR'], ['Agir : résister, sauver des gens, ou déserter', 'ADR']),
+  crise29: R3('crise', ['Accepter n\'importe quel travail', 'FOR'], ['Se serrer les coudes avec les voisins', 'CHA'], ['Partir chercher fortune ailleurs', 'ADR']),
+  exode: R3('crise', ['Rester et se cacher', 'SFR'], ['Partir avec un groupe', 'ADR'], ['Payer le passeur et tout risquer', 'CHA']),
+  revolution: R3('crise', ['Faire votre autocritique', 'SFR'], ['Rester neutre et discret', 'ESP'], ['Refuser de dénoncer qui que ce soit', 'SFR']),
+  famine: R3('crise', ['Partager le peu qu\'il reste', 'SFR'], ['Chercher de la nourriture plus loin', 'FOR'], ['Voler pour survivre', 'ADR']),
+  chuteurss: R3('crise', ['Garder un emploi même impayé', 'SFR'], ['Lancer un petit commerce', 'INT'], ['Accepter l\'affaire louche', 'CHA']),
+  crise08: R3('crise', ['Couper toutes les dépenses', 'SFR'], ['Renégocier votre crédit', 'ESP'], ['Racheter à bas prix ce qui s\'effondre', 'INT']),
+  covid: R3('crise', ['S\'enfermer et attendre', 'SFR'], ['Garder le lien avec vos proches à distance', 'CHA'], ['Aider en première ligne', 'FOR']),
+  sida: R3('crise', ['Refuser le test', 'SFR'], ['Faire le test', 'SFR'], ['Faire le test et en parler autour de vous', 'CHA']),
+  independance: R3('chance', ['Garder votre place actuelle', 'SFR'], ['Postuler dans la nouvelle administration', 'ESP'], ['Vous lancer en politique', 'CHA']),
+  apartheid: R3('crise', ['Présenter vos papiers sans un mot', 'SFR'], ['Négocier calmement', 'CHA'], ['Refuser et militer', 'SFR']),
+  migration: R3('chance', ['Rester et économiser', 'SFR'], ['Partir légalement, en prenant le temps', 'ESP'], ['Partir tout de suite, par n\'importe quel moyen', 'ADR']),
+};
+export const NIVEAUX_REPONSE = [
+  { k: 'prudente', lab: 'Prudente', dd: -4, txt: 'Plus facile, mais gains et pertes réduits de moitié.' },
+  { k: 'mesuree', lab: 'Mesurée', dd: 0, txt: 'Effets normaux.' },
+  { k: 'audacieuse', lab: 'Audacieuse', dd: 4, txt: 'Plus dur, effets doublés ; critiques sur 1–2 et 19–20.' },
+];
+export function reponses(sit) {
+  const r = REPONSES[sit.id]?.r || [['Jouer la sécurité', sit.carac], ['Faire de son mieux', sit.carac], ['Tout tenter', sit.carac]];
+  return NIVEAUX_REPONSE.map((n, i) => ({ ...n, quoi: r[i][0], carac: r[i][1], ddFinal: Math.max(3, Math.min(30, sit.dd + n.dd)) }));
+}
+// Rythme du chapitre : un d20 moyen laisse place à plusieurs situations, un d20 extrême clôt vite le chapitre.
+export function situationsMax(n, longueur) {
+  const base = n <= 1 || n >= 20 ? 1 : n <= 3 || n >= 18 ? 2 : n <= 6 || n >= 15 ? 3 : 4;
+  return Math.max(1, base + (longueur === 'courte' ? -1 : longueur === 'longue' ? 1 : 0));
+}
+export const tonDe = n => (n <= 3 ? 'crise' : n >= 18 ? 'chance' : 'quotidien');

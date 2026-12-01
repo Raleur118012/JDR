@@ -252,7 +252,8 @@ function renderTab() {
   const y = window.scrollY;
   if (S.tab === 'table') {
     put(panel, modeBanner(), h('div', { class: 'table-grid' },
-      h('div', { class: 'col' }, h('section', { class: 'card scene', id: 'scene' }), h('section', { class: 'card', id: 'action' }), freeRollCard()),
+      h('div', { class: 'col' }, h('section', { class: 'card scene', id: 'scene' }),
+        h('details', { class: 'card autres' }, h('summary', {}, 'Autres jets : action libre, jet libre'), h('div', { id: 'action' }), freeRollCard())),
       h('section', { class: 'card journal' }, h('h2', {}, 'Journal des jets'), h('ol', { id: 'journal', class: 'log' }))));
     renderScene(); renderActionPanel(); renderJournal();
   } else if (S.tab === 'perso') {
@@ -270,42 +271,103 @@ function renderScene() {
   const el = document.getElementById('scene');
   if (!el || !S.meLoaded) return;
   const me = S.me;
-  if (!me.done) {
-    put(el, h('p', { class: 'eyebrow', text: 'Ma situation' }), h('p', { class: 'scene-text', text: me.mort ? 'Votre personnage est décédé. Vous pouvez créer un nouveau personnage.' : 'Terminez la création de votre personnage (onglet Mon personnage) pour tirer vos situations.' }));
+  if (!me.done || me.mort) {
+    put(el, h('p', { class: 'scene-text muted', text: me.mort ? 'Votre personnage est décédé. Vous pouvez créer un nouveau personnage.' : 'Terminez la création de votre personnage (onglet « Mon personnage ») pour commencer à vivre ses situations.' }));
     return;
   }
-  if (me.mort) { put(el, h('p', { class: 'eyebrow', text: 'Ma situation' }), h('p', { class: 'scene-text', text: 'Votre personnage est décédé.' })); return; }
-  const table = R.tableSituations(me.age ?? R.AGE_DEPART);
-  const max = R.SCENES_MAX[S.party.longueur || 'normale'];
   const n = me.sitCount || 0;
   const sit = me.situation;
-  const tirer = diceControl('1d20', res => {
+  const max = me.sitMax ?? null;
+  const fini = sit?.fait && max != null && n >= max;
+  const ans = R.dureeChapitre(S.party?.longueur);
+  const age = me.age ?? R.AGE_DEPART;
+  const tete = h('p', { class: 'eyebrow', text: `${age} à ${age + ans} ans` + (max != null ? ` · situation ${Math.min(n, max)} / ${max}` : '') });
+
+  const tirer = () => diceControl('1d20', res => {
     const d = R.derive(me);
     const t = SC.genererSituation(me, d, S.party, res.total);
+    const cap = SC.situationsMax(res.total, S.party.longueur || 'normale');
+    me.sitMax = Math.max(n + 1, Math.min(me.sitMax ?? 99, n + cap));
     me.situation = t;
     me.sitCount = n + 1;
     me.sitVues = [...(me.sitVues || []), t.id].slice(-12);
     if (me.etat?.[t.dom]) delete me.etat[t.dom];
-    Object.assign(S.act, { quoi: t.titre, carac: t.carac, dd: String(t.dd), domaine: t.dom, comp: d.competences.includes(t.comp) ? t.comp : '' });
-    S.lastAction = null;
-    saveMe(true); renderScene(); renderActionPanel();
+    S.sitRoll = null;
+    saveMe(true); renderScene();
     log({ kind: 'situation', dice: res.dice, res: t.titre, scene: t.scene, lieu: t.lieu, dom: t.dom, dd: t.dd, manual: res.manual });
-  }, { label: n ? 'Générer la situation suivante (1d20)' : 'Générer une situation (1d20)' });
-  const ajust = sit?.ajust?.length ? ' (' + sit.ajust.map(([v, r]) => `${v > 0 ? '+' : ''}${v} ${r}`).join(', ') + ')' : '';
-  put(el,
-    h('div', { class: 'scene-head' }, h('p', { class: 'eyebrow', text: `Ma situation · ${table.lab}` }),
-      sit ? h('span', { class: 'dd' }, h('span', { class: 'muted', text: 'Difficulté' }), h('strong', { class: 'mono', text: sit.dd })) : null),
-    sit ? [
-      h('h3', { class: 'scene-title', text: sit.titre || sit.txt }),
-      sit.lieu ? h('p', { class: 'scene-lieu mono', text: sit.lieu }) : null,
-      sit.histoire ? h('p', { class: 'scene-histoire', text: sit.histoire }) : null,
-      h('p', { class: 'scene-text', text: sit.scene || sit.txt }),
-      sit.enjeu ? h('p', { class: 'scene-enjeu' }, h('strong', { text: 'Enjeu : ' }), sit.enjeu) : null,
-      h('p', { class: 'muted', text: `${sit.dom} · jet de ${sit.carac} contre DD ${sit.dd}${ajust}${sit.comp ? ' · compétence utile : ' + sit.comp : ''}. ${S.party.solo ? 'Décidez de ce que tente votre personnage.' : 'Le joueur à votre gauche joue les autres personnages ; dites ce que vous tentez.'}` }),
-    ] : h('p', { class: 'scene-text muted', text: 'Générez une situation : le jeu écrit une scène à partir de toute votre fiche (époque, pays, milieu, métier, proches, coups durs récents), avec sa difficulté.' }),
-    h('div', { class: 'roll-row' }, n < max ? tirer : null,
-      h('span', { class: 'muted', text: `Situations ce chapitre : ${n} / ${max}` + (n >= max ? '. Terminez le chapitre dans « Mon personnage ».' : '') })),
+  }, { label: n ? 'Situation suivante (1d20)' : 'Lancer le d20 de situation' });
+
+  // Pas encore de situation dans ce chapitre, ou la précédente est jouée.
+  if (!sit || (sit.fait && !fini)) {
+    put(el, tete,
+      sit?.fait ? resumeSituation(sit) : null,
+      h('p', { class: 'scene-text muted', text: n ? 'Lancez le d20 pour la situation suivante.' : 'Lancez le d20 : un résultat moyen ouvre un chapitre riche en situations du quotidien ; un résultat extrême, une seule épreuve ou une grande chance.' }),
+      h('div', { class: 'roll-row' }, tirer()));
+    return;
+  }
+  const corps = [
+    h('h2', { class: 'scene-title', text: sit.titre || sit.txt }),
+    h('p', { class: 'scene-lieu mono', text: [sit.lieu, sit.ton === 'crise' ? 'épreuve' : sit.ton === 'chance' ? 'chance' : null].filter(Boolean).join(' · ') }),
+    sit.histoire ? h('p', { class: 'scene-histoire', text: sit.histoire }) : null,
+    h('p', { class: 'scene-text', text: sit.scene || sit.txt }),
+    sit.enjeu ? h('p', { class: 'scene-enjeu' }, h('strong', { text: 'Enjeu : ' }), sit.enjeu) : null,
+  ];
+  if (sit.fait && fini) {
+    put(el, tete, resumeSituation(sit),
+      h('p', { class: 'scene-text', text: 'Ce chapitre de vie est terminé.' }),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { S.tab = 'perso'; pref.set('tab', 'perso'); renderParty(); } }, 'Faire le bilan du chapitre'));
+    return;
+  }
+  const d = R.derive(me);
+  const reps = SC.reponses(sit);
+  if (!sit.choix) {
+    put(el, tete, corps, h('p', { class: 'lab', text: 'Votre réponse' }),
+      h('div', { class: 'reponses' }, reps.map(r => h('button', { type: 'button', class: 'reponse niv-' + r.k, onclick: () => { sit.choix = r.k; saveMe(true); renderScene(); } },
+        h('span', { class: 'rep-niv', text: r.lab }), h('strong', { text: r.quoi }),
+        h('span', { class: 'muted mono', text: `${r.carac} ${R.fmtMod(d.mods[r.carac] || 0)} · DD ${r.ddFinal}` }),
+        h('span', { class: 'muted', text: r.txt })))));
+    return;
+  }
+  const r = reps.find(x => x.k === sit.choix);
+  const comp = sit.comp && d.competences.includes(sit.comp) ? sit.comp : '';
+  const mod = d.mods[r.carac] || 0;
+  const lancer = async (res, etincelle) => {
+    const kept = res.dice[0], total = kept + mod + (comp ? 3 : 0);
+    const out = R.outcome(kept, total, r.ddFinal, r.k === 'audacieuse');
+    const effet = r.k === 'prudente' ? 'Effets réduits de moitié (réponse prudente).' : r.k === 'audacieuse' ? 'Effets doublés (réponse audacieuse).' : '';
+    S.sitRoll = { kind: 'action', quoi: `${sit.titre} : ${r.quoi}`, carac: r.carac, mod, comp, adv: 'normal', dice: res.dice, kept, total, dd: r.ddFinal, out: { k: out.k, lab: out.lab }, txt: [out.txt, effet].filter(Boolean).join(' '), domaine: sit.dom, niveau: r.k, manual: res.manual, etincelle: !!etincelle };
+    sit.fait = { k: out.k, lab: out.lab, total, niveau: r.lab };
+    saveMe(true); renderScene();
+    const { txt, ...entry } = S.sitRoll;
+    await log(entry);
+  };
+  const last = S.sitRoll && S.sitRoll.quoi.startsWith(sit.titre) ? S.sitRoll : null;
+  put(el, tete, corps,
+    h('p', { class: 'rep-choisie' }, h('span', { class: 'rep-niv', text: r.lab }), ' ', h('strong', { text: r.quoi }),
+      sit.fait ? null : h('button', { class: 'btn ghost small', type: 'button', onclick: () => { delete sit.choix; saveMe(true); renderScene(); } }, 'Changer')),
+    sit.fait && !last ? resumeSituation(sit) : null,
+    sit.fait ? null : h('div', { class: 'roll-row' },
+      diceControl('1d20', res => lancer(res), { label: 'Lancer 1d20' }),
+      h('span', { class: 'muted', text: `1d20 ${R.fmtMod(mod)} (${r.carac})${comp ? ' +3 (' + comp + ')' : ''} contre DD ${r.ddFinal}` + (sit.ajust?.length ? ' · ' + sit.ajust.map(([v, x]) => `${v > 0 ? '+' : ''}${v} ${x}`).join(', ') : '') })),
+    last ? resultBlock(last, () => lancer({ ...R.rollSpec('1d20'), manual: false }, true)) : null,
+    sit.fait && !fini ? h('div', { class: 'roll-row' }, tirer()) : null,
+    sit.fait && fini ? h('button', { class: 'btn primary', type: 'button', onclick: () => { S.tab = 'perso'; pref.set('tab', 'perso'); renderParty(); } }, 'Chapitre terminé : faire le bilan') : null,
   );
+}
+function resumeSituation(sit) {
+  return sit?.fait ? h('p', { class: 'muted' }, 'Dernière situation : ', h('strong', { text: sit.titre }), ` · réponse ${sit.fait.niveau?.toLowerCase() || ''} · ${sit.fait.lab}`) : null;
+}
+// Résultat d'un jet (situation ou action libre), avec critiques et relance par Étincelle.
+function resultBlock(last, relancer) {
+  const etin = S.me?.jauges?.etincelle ?? 0;
+  return h('div', { class: 'result out-' + last.out.k, 'aria-live': 'polite' },
+    h('div', { class: 'result-num mono', text: last.total }),
+    h('div', {}, h('strong', { text: last.out.lab }), h('p', { text: last.txt }),
+      h('p', { class: 'muted' }, chips(last.dice, last.kept), ` ${last.kept} ${R.fmtMod(last.mod)}${last.comp ? ' +3' : ''} = ${last.total} contre DD ${last.dd}`),
+      (last.out.k === 'chance' || last.out.k === 'galere') ? critBlock(last) : null,
+      S.me?.done && !S.me.mort && !last.crits?.length ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
+        S.me.jauges.etincelle = etin - 1; saveMe(true); relancer();
+      } }, `Relancer avec 1 Étincelle (il en reste ${etin})`) : null));
 }
 
 function renderActionPanel() {
@@ -356,15 +418,7 @@ function renderActionPanel() {
     h('div', { class: 'roll-row' },
       diceControl('1d20', res => doRoll(res), { label: nb > 1 ? 'Lancer 2d20' : 'Lancer 1d20', nb }),
       h('span', { class: 'muted', text: `1d20 ${hasCaracs ? R.fmtMod(d.mods[a.carac]) : ''}${a.comp ? ' +3' : ''} contre DD ${dd}` })),
-    last ? h('div', { class: 'result out-' + last.out.k, 'aria-live': 'polite' },
-      h('div', { class: 'result-num mono', text: last.total }),
-      h('div', {}, h('strong', { text: last.out.lab }), h('p', { text: last.txt }),
-        h('p', { class: 'muted' }, chips(last.dice, last.kept), ` ${last.kept} ${R.fmtMod(last.mod)}${last.comp ? ' +3' : ''} = ${last.total} contre DD ${last.dd}`),
-        (last.out.k === 'chance' || last.out.k === 'galere') ? critBlock(last) : null,
-        S.me?.done && !S.me.mort ? h('button', { class: 'btn small', type: 'button', disabled: etin < 1, onclick: () => {
-          S.me.jauges.etincelle = etin - 1; saveMe(true);
-          doRoll({ ...R.rollSpec(nb > 1 ? '2d20' : '1d20'), manual: false }, true);
-        } }, `Relancer avec 1 Étincelle (il en reste ${etin})`) : null)) : null,
+    last ? resultBlock(last, () => doRoll({ ...R.rollSpec(nb > 1 ? '2d20' : '1d20'), manual: false }, true)) : null,
   );
 }
 
@@ -408,7 +462,7 @@ function critBlock(last) {
       const entree = e.table[res.total];
       const c = { nom: e.nom, dice: res.dice, res: R.critTexte(entree), mort: entree?.mort || null };
       last.crits.push(c);
-      renderActionPanel();
+      renderScene(); renderActionPanel();
       log({ kind: 'critique', type, domaine: e.nom, quoi: last.quoi, dice: res.dice, res: c.res + (c.mort ? ` (jet de survie DD ${c.mort})` : ''), rang: last.rang, manual: res.manual });
     }, { label: `Tirer ${e.nom === 'Spirale' || e.nom === 'Ascension' ? 'sur la ' + e.nom : 'la ' + (type === 'echec' ? 'conséquence' : 'récompense')} (${e.spec})` })) : null;
   return h('div', {}, serie, ...faits.flat(), suivant);
@@ -673,7 +727,7 @@ function lifeCard(me, d) {
     const avant = me.age ?? R.AGE_DEPART;
     me.age = avant + ans;
     me.jauges.argent += gain;
-    delete me.evChap; me.sitCount = 0; delete me.situation; delete me.serieCrit;
+    delete me.evChap; me.sitCount = 0; delete me.situation; delete me.sitMax; S.sitRoll = null; delete me.serieCrit;
     const ctrl = R.controlesSurvie(avant, me.age);
     if (ctrl.length) me.survie = { ages: ctrl, depuis: avant };
     saveMe(true); renderTab();
@@ -760,20 +814,20 @@ function partieTab() {
       h('div', { class: 'dd-grid' }, Object.entries(R.LONGUEURS).map(([k, L]) => {
         const on = (S.party.longueur || 'normale') === k;
         return h('button', { type: 'button', class: 'dd-btn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: async () => { await S.store.updateParty(S.code, { longueur: k }); toast(`Partie ${L.lab.toLowerCase()} : chapitres de ${L.ans} ans.`); } },
-          h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${R.SCENES_MAX[k]} situation${R.SCENES_MAX[k] > 1 ? 's' : ''} max.` }));
+          h('strong', { text: L.lab }), h('span', { text: `${L.ans} ans · ${SC.situationsMax(1, k)} à ${SC.situationsMax(10, k)} situations` }));
       }))),
     solo ? h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu en solo'),
       h('ol', { class: 'tour' },
-        h('li', { text: 'Tirez une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
-        h('li', { text: 'Imaginez la scène et décidez de ce que tente votre personnage.' }),
-        h('li', { text: 'Lancez le d20. Sur un 1 ou un 20, tirez la conséquence critique du domaine (1d20). Plusieurs critiques du même type dans un chapitre forment une série, de plus en plus forte.' }),
+        h('li', { text: 'Lancez le d20 de situation (onglet Table). Un résultat moyen donne une situation du quotidien et laisse place à d\'autres ; un résultat extrême (1 à 3 ou 18 à 20) donne une épreuve ou une grande chance, et raccourcit le chapitre.' }),
+        h('li', { text: 'Lisez la scène et choisissez une réponse : prudente, mesurée ou audacieuse.' }),
+        h('li', { text: 'Lancez le d20. Sur un 1 ou un 20, tirez la conséquence critique du domaine (1d20). Une réponse audacieuse rend critiques le 2 et le 19 aussi.' }),
         h('li', { text: 'Racontez-vous le résultat et mettez la fiche à jour (jauges, proches, revenu).' }),
         h('li', { text: 'Après vos situations, tirez l\'événement du chapitre puis terminez le chapitre.' })))
     : h('section', { class: 'card' }, h('h2', {}, 'Un tour de jeu sans meneur'),
       h('ol', { class: 'tour' },
-        h('li', { text: 'Chaque joueur tire une situation (onglet Table) : la table donne la caractéristique, la difficulté et le domaine.' }),
-        h('li', { text: 'Le joueur à sa gauche raconte la scène et joue les autres personnages ; le joueur dit ce qu\'il tente.' }),
-        h('li', { text: 'Il lance le d20. Sur un 1 ou un 20, il tire la conséquence critique du domaine (1d20). Plusieurs critiques du même type dans un chapitre forment une série, de plus en plus forte.' }),
+        h('li', { text: 'Chaque joueur lance le d20 de situation (onglet Table). Un résultat moyen donne une situation du quotidien et laisse place à d\'autres ; un résultat extrême (1 à 3 ou 18 à 20) donne une épreuve ou une grande chance, et raccourcit le chapitre.' }),
+        h('li', { text: 'Le joueur à sa gauche lit la scène et joue les autres personnages ; le joueur choisit une réponse : prudente, mesurée ou audacieuse.' }),
+        h('li', { text: 'Il lance le d20. Sur un 1 ou un 20, il tire la conséquence critique du domaine (1d20). Une réponse audacieuse rend critiques le 2 et le 19 aussi.' }),
         h('li', { text: 'Le joueur à gauche raconte le résultat ; on met la fiche à jour (jauges, proches, revenu).' }),
         h('li', { text: 'Quand chacun a joué ses situations, chacun tire l\'événement du chapitre puis termine le chapitre.' }))),
     h('section', { class: 'card' }, h('h2', {}, 'Difficultés de référence'),
