@@ -66,7 +66,8 @@ export const APPARENCE = {
   signe: { lab: 'Signe distinctif', dice: '1d10', t: [null, 'Tatouage', 'Lunettes', 'Cicatrice', 'Barbe ou maquillage marqué', 'Piercing', 'Voix grave ou aiguë', 'Rire contagieux', 'Tic de langage', 'Taches de rousseur', 'Toujours un accessoire fétiche'] },
 };
 
-export const ETUDES = ['Sans diplôme', 'CAP/BEP', 'Bac', 'Bac+2/3', 'Bac+5'];
+// Références suisses : école obligatoire, puis secondaire II (apprentissage CFC ou maturité), puis haute école (HES, HEP, université, EPF).
+export const ETUDES = ['Sans diplôme post-obligatoire', 'CFC (apprentissage)', 'Maturité', 'Bachelor', 'Master'];
 export function etudesIndex(score) {
   if (score <= 5) return 0;
   if (score <= 10) return 1;
@@ -94,13 +95,50 @@ export const METIERS = [null,
 let anneePartie = null;
 export const setAnneePartie = a => { anneePartie = a ?? null; };
 
-export const COMPETENCES = ['Cuisine', 'Conduite', 'Informatique', 'Sport', 'Bricolage', 'Langue étrangère', 'Musique',
-  'Réseaux sociaux', 'Jardinage', 'Bonne mémoire des noms', 'Premiers secours', 'Débrouille', 'Négociation',
-  'Paperasse', 'Pédagogie', 'Créativité', 'Leadership'];
+// Compétences au choix : chacune demande une caractéristique (score minimum) et parfois une époque,
+// un niveau d'études, une particularité ou un don. Seules celles que la fiche permet sont proposées.
+const C_ = (nom, carac, min = 10, x = {}) => ({ nom, carac, min, ...x });
+export const COMPS = [
+  C_('Sport', 'FOR'), C_('Natation', 'FOR'), C_('Self-défense', 'FOR', 11), C_('Travail de force', 'FOR', 12), C_('Randonnée et endurance', 'FOR', 9),
+  C_('Cuisine', 'ADR', 9), C_('Conduite', 'ADR', 9, { de: 1920, pas: ['Épilepsie', 'Dyspraxie'] }), C_('Bricolage', 'ADR', 9), C_('Couture', 'ADR', 10, { pas: ['Dyspraxie'] }),
+  C_('Mécanique', 'ADR', 11, { de: 1915 }), C_('Musique', 'ADR', 10, { don: ['Oreille musicale', 'Voix remarquable'] }), C_('Dessin', 'ADR', 10, { don: ['Talent pour le dessin'] }),
+  C_('Danse', 'ADR', 11), C_('Jardinage', 'ADR', 8),
+  C_('Informatique', 'ESP', 11, { de: 1975 }), C_('Programmation', 'ESP', 13, { de: 1985, etudes: 2 }), C_('Langue étrangère', 'ESP', 11, { don: ['Facilité pour les langues'] }),
+  C_('Paperasse', 'ESP', 10, { pas: ['Dyslexie'] }), C_('Comptabilité', 'ESP', 11, { pas: ['Dyscalculie'], don: ['Calcul mental'] }), C_('Pédagogie', 'ESP', 11),
+  C_('Droit', 'ESP', 12, { etudes: 2 }), C_('Sciences', 'ESP', 12, { etudes: 2 }), C_('Culture générale', 'ESP', 11), C_('Bonne mémoire des noms', 'ESP', 10, { don: ['Mémoire des visages'] }),
+  C_('Débrouille', 'INT', 9), C_('Orientation et survie', 'INT', 10, { don: ['Sens de l\'orientation'] }), C_('Lire les gens', 'INT', 12, { don: ['Empathie'] }),
+  C_('Flair pour les affaires', 'INT', 12, { don: ['Sens des affaires'] }), C_('Premiers secours', 'INT', 10), C_('Créativité', 'INT', 11),
+  C_('Négociation', 'CHA', 11), C_('Réseaux sociaux', 'CHA', 10, { de: 2005 }), C_('Prise de parole', 'CHA', 12, { pas: ['Bégaiement'] }), C_('Séduction', 'CHA', 12),
+  C_('Vente', 'CHA', 10, { don: ['Sens du contact'] }), C_('Leadership', 'CHA', 13), C_('Humour', 'CHA', 10, { don: ['Sens de l\'humour'] }),
+  C_('Gestion du stress', 'SFR', 11, { don: ['Sang-froid naturel'] }), C_('Patience', 'SFR', 10), C_('Méditation', 'SFR', 11), C_('Diplomatie', 'SFR', 12),
+];
+export const COMPETENCES = COMPS.map(c => c.nom);
+// Pour chaque compétence : accessible ou non, et pourquoi. Un don lié rend la compétence accessible malgré la caractéristique.
+export function competencesPossibles(ch, d) {
+  const an = ch.annee ?? anneePartie;
+  const neuro = d.naissance?.neuro, don = d.naissance?.don;
+  const out = COMPS.map(c => {
+    const score = d.caracs[c.carac] ?? 0;
+    const parDon = c.don && c.don.includes(don);
+    let raison = null;
+    if (c.pas?.includes(neuro)) raison = neuro;
+    else if (c.de && an != null && an + AGE_DEPART < c.de) raison = `pas avant ${c.de}`;
+    else if (c.etudes && (d.etudesIdx ?? 0) < c.etudes) raison = 'demande la maturité';
+    else if (score < c.min && !parDon) raison = `${c.carac} ${c.min} requis`;
+    return { ...c, ok: !raison, raison, parDon, ecart: score < c.min && !parDon && raison === `${c.carac} ${c.min} requis` ? c.min - score : null };
+  });
+  // Fiche très faible : on ouvre les compétences les plus proches pour en avoir au moins 5 au choix.
+  const manque = 5 - out.filter(x => x.ok && !(ch.compsInnees || []).includes(x.nom)).length;
+  if (manque > 0) out.filter(x => x.ecart != null).sort((a, b) => a.ecart - b.ecart).slice(0, manque).forEach(x => { x.ok = true; x.raison = null; x.parDefaut = true; });
+  return out;
+}
 
 export const QUALITES = [null, 'Généreux', 'Patient', 'Drôle', 'Loyal', 'Organisé', 'Curieux', 'Courageux', 'Optimiste', 'Travailleur', 'Empathique'];
 export const DEFAUTS = [null, 'Dépensier', 'Procrastinateur', 'Susceptible', 'Jaloux', 'Maniaque', 'Distrait', 'Têtu', 'Naïf', 'Accro au téléphone', 'Incapable de dire non'];
-export const REVES = [null, 'Devenir propriétaire', 'Fonder une famille', 'Changer de métier', 'Faire le tour du monde', 'Devenir célèbre', 'Ouvrir son propre commerce'];
+export const REVES = [null, 'Devenir propriétaire', 'Fonder une famille', 'Changer de métier', 'Faire le tour du monde', 'Devenir célèbre',
+  'Ouvrir son propre commerce', 'Vivre à l\'étranger', 'Devenir riche', 'Écrire un livre', 'Sortir sa famille de la pauvreté',
+  'Diriger une entreprise', 'Décrocher un diplôme prestigieux', 'S\'engager pour une cause', 'Vivre au calme près de la nature', 'Monter sur scène',
+  'Devenir champion dans un sport', 'Construire sa maison de ses mains', 'Trouver le grand amour', 'Une retraite paisible au bord de la mer', 'Laisser une trace : que son nom reste'];
 
 // ---------- Naissance : tables basées sur des probabilités réelles (sources dans les règles) ----------
 // Chaque table : liste de [valeur maximale du dé, résultat]. Sur d100, 100 se lit « 00 ».
@@ -114,15 +152,29 @@ export const NAISSANCE = {
   originePays: { lab: 'Pays d\'origine des parents', dice: '1d100', special: 'originePays', when: d => d.parentsEtrangers },
   niveau: { lab: 'Niveau de vie de la famille', dice: '1d20', special: 'niveau' },
   religion: { lab: 'Religion de la famille', dice: '1d100', special: 'religion' },
-  lateralite: { lab: 'Latéralité', dice: '1d20', t: [[2, 'Gaucher'], [20, 'Droitier']] },
-  neuro: { lab: 'Particularité neurologique', dice: '1d100', t: [[1, 'Autisme'], [4, 'TDAH'], [100, 'Aucune']] },
-  internet: { lab: 'Accès à Internet', dice: '1d20', t: [[15, 'Connecté'], [20, 'Hors ligne']] },
-  don: { lab: 'Don inné (table de jeu)', dice: '1d20', t: [[14, 'Aucun don particulier'], [15, 'Oreille musicale'], [16, 'Mémoire visuelle'], [17, 'Endurance hors norme'], [18, 'Facilité pour les langues'], [19, 'Sens du contact'], [20, 'Deux dons au choix']] },
+  // Prévalences approchées (OMS, CDC, études de population) ; un seul tirage, même si elles se cumulent souvent.
+  neuro: { lab: 'Particularité neurologique', dice: '1d100', t: [[1, 'Autisme'], [5, 'TDAH'], [12, 'Dyslexie'], [15, 'Dyscalculie'], [18, 'Dyspraxie'],
+    [19, 'Syndrome de Gilles de la Tourette'], [20, 'Bégaiement'], [22, 'Haut potentiel intellectuel'], [25, 'Synesthésie'], [26, 'Épilepsie'], [100, 'Aucune']] },
+  // Table de jeu : 60 % sans don, 19 dons à 2 % chacun, 2 % deux dons.
+  don: { lab: 'Don inné (table de jeu)', dice: '1d100', t: [[60, 'Aucun don particulier'], ...['Oreille musicale', 'Mémoire visuelle', 'Endurance hors norme',
+    'Facilité pour les langues', 'Sens du contact', 'Habileté manuelle', 'Sens de l\'orientation', 'Calcul mental', 'Talent pour le dessin', 'Talent sportif',
+    'Voix remarquable', 'Mémoire des visages', 'Sens de l\'humour', 'Sens des affaires', 'Empathie', 'Sang-froid naturel', 'Résistance à la douleur',
+    'Petit dormeur', 'Odorat et goût très fins'].map((x, i) => [62 + 2 * i, x]), [100, 'Deux dons : relancez deux fois']] },
 };
 export const NEURO_EFFETS = {
   Autisme: 'Avantage sur une passion choisie, désavantage dans les situations sociales floues',
   TDAH: 'Avantage en situation d\'urgence, désavantage aux tâches longues et répétitives',
+  Dyslexie: 'Désavantage à la lecture et à la paperasse, −1 aux études ; avantage pour trouver une solution inattendue',
+  Dyscalculie: 'Désavantage aux calculs et au budget, −1 aux études',
+  Dyspraxie: 'Désavantage aux gestes précis et à la conduite',
+  'Syndrome de Gilles de la Tourette': 'Tics visibles : désavantage aux premières impressions, avantage pour encaisser le regard des autres',
+  'Bégaiement': 'Désavantage aux prises de parole sous pression',
+  'Haut potentiel intellectuel': '+2 aux études, avantage pour apprendre vite, désavantage face à l\'ennui et à la routine',
+  'Synesthésie': 'Avantage pour mémoriser (les chiffres ou les sons ont des couleurs)',
+  'Épilepsie': 'Crises possibles : désavantage aux jets de conduite et de travail en hauteur',
 };
+export const NEURO_ETUDES = { Dyslexie: -1, Dyscalculie: -1, 'Haut potentiel intellectuel': 2 };
+export const DON_EFFET = 'Avantage aux jets où ce don sert vraiment';
 // Lieu et famille : chaque tirage dépend des précédents (région → pays → nationalité → niveau de vie, religion).
 export function lieu(ch) {
   const r = k => ch.rolls?.[k]?.v ?? null;
@@ -176,7 +228,7 @@ export const NIV_MOD = { 'Extrême pauvreté': -3, 'Revenu modeste': 0, 'Confort
 export const SURVIE_ENFANT = { 'Extrême pauvreté': 7, 'Revenu modeste': 4, 'Confortable': 1, 'Aisé': 1 };
 
 // UNESCO (2024) : environ 10 % des enfants en âge du primaire et 31 % des jeunes en âge du lycée sont hors de l'école.
-export const SCOLARITE = [[2, { txt: 'Jamais scolarisé', etudes: -6 }], [6, { txt: 'Sortie de l\'école avant le lycée', etudes: -3 }], [20, { txt: 'Scolarité complète', etudes: 0 }]];
+export const SCOLARITE = [[2, { txt: 'Jamais scolarisé', etudes: -6 }], [6, { txt: 'Sortie de l\'école avant le secondaire II', etudes: -3 }], [20, { txt: 'Scolarité complète', etudes: 0 }]];
 
 const E = (txt, fx = {}) => ({ txt, ...fx });
 export const EVENEMENTS_ENFANCE = {
@@ -242,35 +294,34 @@ export const STEPS = [
     slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, event: true },
       { key: 'travailEnfance', lab: 'Travail des enfants', dice: '1d20', noJoker: true, when: d => d.precEnfance?.length >= 2 },
       { key: 'metierEnfance', lab: 'Premier travail', dice: '1d20', when: d => d.travailEnfant }] },
-  { id: 'ado', titre: 'Adolescence (12 à 17 ans)', age: 17, aide: 'Le corps et le caractère se fixent. Le niveau d\'études final se tire en dernier : 1d20 + ESP + niveau de vie + scolarité + événements.',
-    slots: [app('taille'), app('silhouette'), app('cheveux'), app('style'), app('signe'), { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d6' },
+  { id: 'ado', titre: 'Adolescence (12 à 17 ans)', age: 17, aide: 'Le corps et le caractère se fixent. Le niveau en fin de secondaire II se tire en dernier : 1d20 + ESP + niveau de vie + scolarité + événements + particularité. 6 à 10 : CFC (apprentissage) ; 11 et plus : maturité.',
+    slots: [app('taille'), app('silhouette'), app('cheveux'), app('style'), app('signe'), { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d20' },
       { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, event: true },
       { key: 'travailAdo', lab: 'Travail avant 18 ans', dice: '1d20', noJoker: true, when: d => !d.travailEnfant && d.precAdo?.length >= 2 },
       { key: 'metierAdo', lab: 'Premier travail', dice: '1d20', when: d => d.travailAdoOk },
-      { key: 'etudes', lab: 'Niveau scolaire en fin de lycée', dice: '1d20' }] },
-  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec le bac, un d20 décide entre travail et études supérieures. Le métier précis se tire au moment où le personnage commence à travailler, d\'après toute sa fiche ; il changera selon les situations. Choisissez ensuite 3 compétences.',
+      { key: 'etudes', lab: 'Fin du secondaire II (apprentissage ou gymnase)', dice: '1d20' }] },
+  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec la maturité, un d20 décide entre travail et haute école (HES, HEP, université, EPF). Le métier précis se tire au moment où le personnage commence à travailler, d\'après toute sa fiche ; il changera selon les situations. Choisissez ensuite 3 compétences.',
     slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' },
-      { key: 'voie', lab: 'Après le bac : études ou travail', dice: '1d20', when: d => d.lyceeIdx === 2 },
+      { key: 'voie', lab: 'Après la maturité : haute école ou travail', dice: '1d20', when: d => d.lyceeIdx === 2 },
       { key: 'metier', lab: 'Métier', dice: '1d20', when: d => d.travail18 }] },
 ];
 export const ALL_SLOTS = STEPS.flatMap(s => s.slots);
 
 const v = (ch, k) => ch.rolls?.[k]?.v ?? null;
 
-// Après le bac (table de jeu) : score ≤ 9 travail, 10–15 études courtes, 16 et plus études longues.
+// Après la maturité (table de jeu) : score ≤ 9 travail, 10–15 études courtes, 16 et plus études longues.
 export const VOIES = [
   { max: 9, k: 'travail', lab: 'Entrée directe dans le travail' },
-  { max: 15, k: 'courtes', lab: 'Études supérieures courtes (bac+2/3, premier emploi à 21 ans)', idx: 3, fin: 21 },
-  { max: Infinity, k: 'longues', lab: 'Études supérieures longues (bac+5, premier emploi à 23 ans)', idx: 4, fin: 23 },
+  { max: 15, k: 'courtes', lab: 'Bachelor en haute école (HES, HEP ou université, premier emploi à 21 ans)', idx: 3, fin: 21 },
+  { max: Infinity, k: 'longues', lab: 'Master à l\'université ou à l\'EPF (premier emploi à 23 ans)', idx: 4, fin: 23 },
 ];
 // Événements qui comptent comme facteurs de précarité pour le travail des enfants.
 const EV_PRECAIRES = /Malnutrition|Perte d'un parent|Exil|Travail des enfants|pauvreté du foyer|Petit boulot|Parent à 16|Décrochage/;
-// Tout ce qui pèse sur le choix d'un métier : pays, époque, études, caractéristiques, compétences, don, Internet.
+// Tout ce qui pèse sur le choix d'un métier : pays, époque, études, caractéristiques, compétences, don.
 export function facteursMetier(ch, d, age, extra = {}) {
   const an = ch.annee ?? anneePartie;
   return { rev: d.lieu.famille?.rev || 'II', anneeTravail: an != null ? an + age : 2000, etudes: d.etudesIdx ?? 0, mods: d.mods,
     comps: [...(ch.compsInnees || []), ...(ch.comps || [])], don: naissanceResult('don', v(ch, 'don'), ch),
-    horsLigne: naissanceResult('internet', v(ch, 'internet'), ch) === 'Hors ligne',
     famillePrecedente: d.travailPrecoce?.job.fam, ...extra };
 }
 // Travail des enfants : possible dès 2 facteurs de précarité réunis, après la petite enfance.
@@ -334,13 +385,13 @@ export function derive(ch) {
   if (v(ch, 'scolarite') != null) d.scolarite = SCOLARITE.find(([max]) => clamp20(v(ch, 'scolarite') + d.nivMod) <= max)[1];
   if (v(ch, 'survieEnfant') != null && ori) d.mortEnfant = v(ch, 'survieEnfant') <= SURVIE_ENFANT[ori.court];
   travailPrecoce(ch, d);
-  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes + (d.travailEnfant ? -4 : d.travailAdoOk ? -2 : 0);
+  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes + (d.travailEnfant ? -4 : d.travailAdoOk ? -2 : 0) + (NEURO_ETUDES[naissanceResult('neuro', v(ch, 'neuro'), ch)] || 0);
   if (v(ch, 'etudes') != null && d.caracs.ESP != null) {
     d.etudesScore = v(ch, 'etudes') + d.mods.ESP + d.etudesBonus;
     d.lyceeIdx = Math.min(2, etudesIndex(d.etudesScore));
     d.etudesIdx = d.lyceeIdx;
   }
-  // Entrée dans la vie adulte : avec le bac, 1d20 + ESP + niveau de vie + avance au lycée − travail précoce − pays pauvre.
+  // Entrée dans la vie adulte : avec la maturité, 1d20 + ESP + niveau de vie + avance au lycée − travail précoce − pays pauvre.
   if (d.lyceeIdx === 2 && v(ch, 'voie') != null) {
     d.voieMod = d.mods.ESP + d.nivMod + Math.max(0, Math.floor((d.etudesScore - 11) / 2)) - (d.travailPrecoce ? 3 : 0) - (d.lieu.famille?.rev === 'F' ? 2 : 0);
     d.voieScore = v(ch, 'voie') + d.voieMod;
@@ -354,7 +405,7 @@ export function derive(ch) {
   d.job = ch.metierId ? MET.emploi(ch.metierId)
     : d.travail18 && v(ch, 'metier') != null ? MET.choisir(MET.candidats(facteursMetier(ch, d, AGE_DEPART)), v(ch, 'metier') + d.nivMod) : null;
   d.metier = d.job ? { ...METIERS[d.job.fam], lab: MET.nomEmploi(d.job, naissanceResult('sexe', v(ch, 'sexe'), ch)), famille: METIERS[d.job.fam].lab, mult: d.job.p } : null;
-  // Revenu en $ par jour : base du niveau de vie × métier × études (0,8 sans diplôme à 1,2 à bac+5) ; étudiant : 0,3 × base.
+  // Revenu en $ par jour : base du niveau de vie × métier × études (0,8 sans diplôme à 1,2 avec un master) ; étudiant : 0,3 × base.
   if (ori && d.etudesIdx != null && (d.job || d.enEtudes)) {
     d.revenuJour = d.enEtudes ? Math.round(ori.base * 3) / 10 : MET.revenuJour(ori.base, d.job, d.etudesIdx);
     d.salaire = Math.round(d.revenuJour * 30);

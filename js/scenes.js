@@ -110,7 +110,7 @@ export const SITUATIONS = [
   // --- Travail ---
   T({ id: 'embauche', titre: 'Entretien d\'embauche', dom: 'Travail', carac: 'CHA', dd: 14, comp: 'métier', cond: c => c.age < 55 && !c.etudiant,
     poids: c => c.sansEmploi || c.etat.Travail === 'galere' ? 4 : 1,
-    scene: c => `${c.sansEmploi ? 'Après des mois de recherche' : 'Vous voulez changer de place'}, une offre ${c.ville()} vous fait envie. ${c.pnj()} vous reçoit, survole votre parcours (${['sans diplôme', 'un CAP', 'le bac', 'deux ou trois ans d\'études', 'un bac+5'][c.etudes]}) et vous demande pourquoi vous plutôt qu'un autre.`,
+    scene: c => `${c.sansEmploi ? 'Après des mois de recherche' : 'Vous voulez changer de place'}, une offre ${c.ville()} vous fait envie. ${c.pnj()} vous reçoit, survole votre parcours (${['sans diplôme', 'un CFC', 'la maturité', 'un bachelor', 'un master'][c.etudes]}) et vous demande pourquoi vous plutôt qu'un autre.`,
     enjeu: c => `Réussite : le poste est à vous. Échec : une porte se ferme${c.sansEmploi ? ', et le compte en banque fond' : ''}.` }),
   T({ id: 'heures', titre: 'Heures supplémentaires imposées', dom: 'Travail', carac: 'SFR', dd: 13, cond: c => !c.sansEmploi,
     scene: c => `Votre responsable, ${c.pnj()}, annonce que l'équipe restera tard tous les soirs pendant un mois. ${c.proche() ? c.proche() + ' vous attendait ce week-end.' : 'Vous aviez des projets.'} Personne n'ose protester.`,
@@ -139,7 +139,7 @@ export const SITUATIONS = [
       ? `Le poste vous revient sur le papier, mais ${c.pnj('Homme')} vous explique qu'« une femme mariée devrait rester à la maison ». Votre mari doit même signer certains papiers à votre place.`
       : `Votre nom ou votre accent trahit vos origines${c.origine ? ' (' + c.origine + ')' : ''}. Le recruteur, ${c.pnj()}, devient soudain très pressé.` }),
   // --- Études supérieures ---
-  T({ id: 'partiels', titre: 'Année décisive à l\'université', dom: 'Démarches', carac: 'ESP', dd: 14, cond: c => c.etudiant, poids: 5,
+  T({ id: 'partiels', titre: 'Année décisive à la haute école', dom: 'Démarches', carac: 'ESP', dd: 14, cond: c => c.etudiant, poids: 5,
     scene: c => `Les examens de fin d'année arrivent ${c.ville()}. ${c.pnj()}, en tête de promo, propose de réviser ensemble ; ${c.argent < c.revenuJour * 30 ? 'mais le job du soir vous prend toutes vos heures.' : 'mais les soirées étudiantes vous tentent aussi.'}`,
     enjeu: () => 'Réussite : l\'année est validée, avec mention si c\'est net. Échec : redoublement, une année de plus sans salaire.' }),
   T({ id: 'jobEtudiant', titre: 'Petit boulot étudiant', dom: 'Argent', carac: 'SFR', dd: 13, cond: c => c.etudiant && !c.riche, poids: 3,

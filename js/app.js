@@ -576,9 +576,7 @@ function charTab() {
           h('input', { id: 'c-nom', class: 'field', maxlength: 60, value: me.nom || '', placeholder: R.nomPossible(me) ? '' : 'Tiré au sort après sexe, nationalité et religion', onchange: e => { me.nom = e.target.value.trim(); me.nomManuel = !!me.nom; saveMe(); } }),
           R.nomPossible(me) ? h('button', { class: 'btn small', type: 'button', onclick: () => { me.nom = R.genererNom(me); me.nomManuel = false; saveMe(true); rerender(); } }, 'Autre nom') : null)),
       h('div', {}, h('label', { for: 'c-joueur', class: 'lab' }, 'Joueur'),
-        h('input', { id: 'c-joueur', class: 'field', maxlength: 40, value: me.joueur || '', onchange: e => { me.joueur = e.target.value.trim(); pref.set('pseudo', me.joueur); saveMe(); } })),
-      h('div', { class: 'span2' }, h('label', { for: 'c-metier', class: 'lab' }, 'Métier précis et description libre'),
-        h('textarea', { id: 'c-metier', class: 'field', rows: 2, maxlength: 600, placeholder: 'Ex. vendeur dans une boutique de vélos, toujours en retard le lundi', onchange: e => { me.notes = e.target.value; saveMe(); } }, me.notes || ''))),
+        h('input', { id: 'c-joueur', class: 'field', maxlength: 40, value: me.joueur || '', onchange: e => { me.joueur = e.target.value.trim(); pref.set('pseudo', me.joueur); saveMe(); } }))),
   );
 
   const firstOpen = d.stageDone.findIndex(x => !x);
@@ -613,18 +611,24 @@ function charTab() {
     );
   });
 
-  function compsBlock() { return h('div', { class: 'comps' },
+  function compsBlock() {
+    const deja = c => c === d.metier?.comp || (me.compsInnees || []).includes(c);
+    const possibles = R.competencesPossibles(me, d).filter(x => !deja(x.nom));
+    const fermees = possibles.filter(x => !x.ok);
+    return h('div', { class: 'comps' },
     h('h3', {}, 'Compétences'),
-    h('p', { class: 'muted', text: `Celle de votre métier${d.metier ? ' (' + d.metier.comp + ')' : ''}${(me.compsInnees || []).length ? ', celles acquises dans l\'enfance (' + me.compsInnees.join(', ') + ')' : ''}, plus 3 au choix. Chacune ajoute +3 au jet quand elle s'applique.` }),
-    h('div', { class: 'comp-grid' }, R.COMPETENCES.filter(c => c !== d.metier?.comp && !(me.compsInnees || []).includes(c)).map(c => {
-      const on = me.comps.includes(c);
-      return h('label', { class: 'check' + (on ? ' on' : '') },
+    h('p', { class: 'muted', text: `Celle de votre métier${d.metier ? ' (' + d.metier.comp + ')' : ''}${(me.compsInnees || []).length ? ', celles acquises dans l\'enfance (' + me.compsInnees.join(', ') + ')' : ''}, plus 3 au choix. Chacune ajoute +3 au jet quand elle s'applique. Seules les compétences que vos caractéristiques, votre époque, vos études, vos particularités et vos dons permettent sont proposées.` }),
+    h('div', { class: 'comp-grid' }, possibles.filter(x => x.ok || me.comps.includes(x.nom)).map(x => {
+      const c = x.nom, on = me.comps.includes(c);
+      return h('label', { class: 'check' + (on ? ' on' : ''), title: `${x.carac} ${x.min}${x.parDon ? ', ouverte par votre don' : ''}` },
         h('input', { type: 'checkbox', checked: on, disabled: !on && me.comps.length >= 3, onchange: e => {
           me.comps = e.target.checked ? [...me.comps, c] : me.comps.filter(x => x !== c);
           saveMe(true); rerender();
-        } }), c);
+        } }), c, h('span', { class: 'muted mono', text: ' ' + x.carac + (x.parDon ? ' · don' : '') }));
     })),
     h('p', { class: 'muted', text: `${me.comps.length} / 3 choisies` }),
+    fermees.length ? h('details', {}, h('summary', { class: 'muted', text: `${fermees.length} compétences hors de portée pour cette fiche` }),
+      h('p', { class: 'muted', text: fermees.map(x => `${x.nom} (${x.raison})`).join(' · ') })) : null,
   ); }
 
   const finish = h('section', { class: 'card' },
@@ -675,7 +679,7 @@ function describeSlot(key, d, me = S.me) {
     case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
     case 'age': return d.age ? d.age + ' ans' : '';
     case 'famille': return d.famille || '';
-    case 'etudes': return d.lyceeIdx != null ? `${R.ETUDES[d.lyceeIdx]} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours ; le bac s'obtient à 11)` : '';
+    case 'etudes': return d.lyceeIdx != null ? `${R.ETUDES[d.lyceeIdx]} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours ; CFC dès 6, maturité dès 11)` : '';
     case 'voie': return d.voie ? `${d.voie.lab} (score ${d.voieScore}, dont ${R.fmtMod(d.voieMod)})` : '';
     case 'metier': return d.metier ? `${d.metier.lab} (${d.metier.famille})` : '';
     case 'travailEnfance': return d.travailEnfant == null ? '' : `${d.travailEnfant ? 'Doit travailler' : 'Reste un enfant'} (${d.seuilEnfance} ou moins ; facteurs : ${d.precEnfance.join(', ')})`;
@@ -702,8 +706,8 @@ function summaryCard(me, d) {
     h('dl', { class: 'facts' },
       fact('Naissance', [d.naissance.sexe, d.naissance.pays ? d.naissance.pays + ' (' + d.naissance.region + ')' : d.naissance.region, d.naissance.niveau].filter(Boolean).join(' · ')),
       fact('Nationalité', d.naissance.nationalite),
-      fact('Corps et esprit', [d.naissance.lateralite, d.naissance.neuro && d.naissance.neuro !== 'Aucune' ? d.naissance.neuro + ' (' + R.NEURO_EFFETS[d.naissance.neuro] + ')' : null, d.naissance.don && d.naissance.don !== 'Aucun don particulier' ? 'Don : ' + d.naissance.don : null].filter(Boolean).join(' · ')),
-      fact('Famille', [d.naissance.religion && 'Religion : ' + d.naissance.religion.toLowerCase(), d.naissance.internet].filter(Boolean).join(' · ')),
+      fact('Corps et esprit', [d.naissance.neuro && d.naissance.neuro !== 'Aucune' ? d.naissance.neuro + ' (' + R.NEURO_EFFETS[d.naissance.neuro] + ')' : null, d.naissance.don && d.naissance.don !== 'Aucun don particulier' ? 'Don : ' + d.naissance.don + ' (' + R.DON_EFFET.toLowerCase() + ')' : null].filter(Boolean).join(' · ')),
+      fact('Famille', [d.naissance.religion && 'Religion : ' + d.naissance.religion.toLowerCase()].filter(Boolean).join(' · ')),
       fact('Niveau de vie', d.origine ? d.origine.court + (d.bonusTexte ? ' (' + d.bonusTexte + ')' : '') : null),
       fact('Apparence', Object.values(d.apparence).filter(Boolean).join(', ')),
       fact('Revenu', d.salaire != null ? `${euros(d.salaire)} par mois (${d.revenuJour.toLocaleString('fr-FR')} $ / jour, PPA)` : null),

@@ -70,7 +70,7 @@ export const EMPLOIS = [
   J('pompier', 'Pompier', null, 10, [2, 3], 1.2, { F: 0.2, II: 0.5, IS: 0.8, E: 0.8 }, { carac: 'FOR' }),
   J('fonctionnaire', 'Cadre de la fonction publique', null, 10, [4, 4], 1.6, { F: 0.4, II: 0.6, IS: 0.8, E: 0.8 }, { carac: 'ESP' }),
   // Arts, culture et médias
-  J('musicien', 'Musicien', 'Musicienne', 11, [0, 4], 0.9, { F: 0.4, II: 0.4, IS: 0.4, E: 0.4 }, { carac: 'ADR', don: 'Oreille musicale' }),
+  J('musicien', 'Musicien', 'Musicienne', 11, [0, 4], 0.9, { F: 0.4, II: 0.4, IS: 0.4, E: 0.4 }, { carac: 'ADR', don: ['Oreille musicale', 'Voix remarquable'] }),
   J('artisanArt', 'Artisan d\'art', null, 11, [1, 3], 0.9, { F: 0.5, II: 0.5, IS: 0.5, E: 0.4 }, { carac: 'ADR' }),
   J('photographe', 'Photographe', null, 11, [2, 3], 1.0, { F: 0.1, II: 0.3, IS: 0.4, E: 0.5 }, { carac: 'INT', de: 1900 }),
   J('journaliste', 'Journaliste', null, 11, [3, 4], 1.3, { F: 0.1, II: 0.3, IS: 0.5, E: 0.6 }, { carac: 'INT' }),
@@ -107,14 +107,14 @@ export function precarite(f) {
   if (f.rev === 'F') l.push('pays à faible revenu');
   if (f.annee != null && f.annee < 1950) l.push('naissance avant 1950');
   if (f.scolarite === 'Jamais scolarisé') l.push('jamais scolarisé', 'jamais scolarisé');
-  else if (f.scolarite === 'Sortie de l\'école avant le lycée') l.push('école quittée tôt');
+  else if (f.scolarite === 'Sortie de l\'école avant le secondaire II') l.push('école quittée tôt');
   for (const e of f.events) l.push(e);
   return l;
 }
 // Seuil du d20 de travail précoce : 2 facteurs → 3 ou moins (15 %), puis +3 par facteur, plafonné à 15.
 export const seuilTravail = (n, ado) => (n < 2 ? 0 : Math.min(15, 3 * (n - 1) + (ado ? 3 : 0)));
 
-// Candidats et poids selon la fiche : études, pays, époque, caractéristiques, compétences, don, Internet.
+// Candidats et poids selon la fiche : études, pays, époque, caractéristiques, compétences, don.
 export function candidats(f, { enfant = false, sauf = null, famille = null, etudesBonus = 0 } = {}) {
   const liste = enfant ? EMPLOIS_ENFANT : EMPLOIS;
   const out = [];
@@ -128,8 +128,7 @@ export function candidats(f, { enfant = false, sauf = null, famille = null, etud
     const m = f.mods?.[j.carac] ?? 0;
     if (m >= 2) w *= 1.8; else if (m >= 1) w *= 1.3; else if (m <= -2) w *= 0.4; else if (m <= -1) w *= 0.7;
     if (j.comp && f.comps?.includes(j.comp)) w *= 2;
-    if (j.don && f.don === j.don) w *= 4;
-    if (j.enLigne && f.horsLigne) w *= 0.3;
+    if (j.don && f.don && [].concat(j.don).includes(f.don)) w *= 4;
     if (f.famillePrecedente && j.fam === f.famillePrecedente) w *= 2;
     if (w > 0) out.push({ ...j, poids: w });
   }
