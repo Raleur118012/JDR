@@ -82,7 +82,67 @@ export const EMPLOIS = [
   J('manager', 'Manager', null, 12, [3, 4], 2.2, { F: 0.1, II: 0.4, IS: 0.7, E: 1 }, { carac: 'CHA' }),
   J('avocat', 'Avocat', 'Avocate', 12, [4, 4], 2.5, { F: 0.1, II: 0.3, IS: 0.5, E: 0.6 }, { carac: 'CHA' }),
   J('entrepreneur', 'Chef d\'entreprise', 'Cheffe d\'entreprise', 12, [2, 4], 2.8, { F: 0.05, II: 0.1, IS: 0.2, E: 0.3 }, { carac: 'CHA' }),
+  // Sport (rare : il faut un vrai talent ou un entraînement sérieux)
+  J('sportif', 'Sportif professionnel', 'Sportive professionnelle', 11, [0, 4], 1.4, { F: 0.03, II: 0.05, IS: 0.08, E: 0.1 }, { carac: 'FOR', don: ['Talent sportif', 'Endurance hors norme'] }),
+  J('coach', 'Entraîneur sportif', 'Entraîneuse sportive', 9, [1, 3], 1.0, { F: 0.1, II: 0.3, IS: 0.6, E: 0.8 }, { carac: 'FOR' }),
 ];
+
+// Compétences utiles à chaque métier : avoir l'une d'elles rend le métier bien plus probable,
+// surtout quand on l'obtient par une réussite (embauche, promotion, reconversion).
+export const COMPS_METIER = {
+  ouvAgri: ['Travail de force', 'Jardinage'], paysan: ['Jardinage', 'Travail de force', 'Débrouille'], pecheur: ['Natation', 'Orientation et survie'],
+  exploitant: ['Jardinage', 'Comptabilité', 'Flair pour les affaires'], agronome: ['Sciences', 'Jardinage'],
+  ambulant: ['Vente', 'Débrouille', 'Négociation'], caissier: ['Patience', 'Comptabilité'], vendeur: ['Vente', 'Négociation'],
+  commercant: ['Vente', 'Flair pour les affaires', 'Comptabilité'], commercial: ['Vente', 'Négociation', 'Prise de parole'],
+  plongeur: ['Travail de force', 'Patience'], serveur: ['Humour', 'Patience', 'Langue étrangère'], cuisinier: ['Cuisine', 'Gestion du stress'],
+  receptionniste: ['Langue étrangère', 'Diplomatie', 'Paperasse'],
+  manoeuvre: ['Travail de force'], macon: ['Travail de force', 'Bricolage'], couturier: ['Couture'], ouvrier: ['Mécanique', 'Travail de force'],
+  boulanger: ['Cuisine'], electricien: ['Bricolage', 'Mécanique'], mecanicien: ['Mécanique', 'Bricolage', 'Conduite'],
+  porteur: ['Travail de force', 'Randonnée et endurance'], taxi: ['Conduite', 'Orientation et survie'], livreur: ['Conduite', 'Sport'],
+  routier: ['Conduite', 'Patience'], cariste: ['Conduite', 'Mécanique'],
+  domestique: ['Cuisine', 'Patience'], aideSoignant: ['Premiers secours', 'Patience'], infirmier: ['Premiers secours', 'Sciences', 'Gestion du stress'],
+  educateur: ['Pédagogie', 'Lire les gens', 'Patience'], medecin: ['Sciences', 'Premiers secours', 'Lire les gens'],
+  accueil: ['Diplomatie', 'Langue étrangère'], secretaire: ['Paperasse', 'Informatique'], assistantAdmin: ['Paperasse', 'Informatique'],
+  comptable: ['Comptabilité', 'Paperasse'], banque: ['Comptabilité', 'Vente', 'Flair pour les affaires'], juriste: ['Droit', 'Paperasse'],
+  saisie: ['Informatique', 'Patience'], techInfo: ['Informatique', 'Programmation'], graphiste: ['Dessin', 'Informatique', 'Créativité'],
+  developpeur: ['Programmation', 'Informatique'], data: ['Programmation', 'Sciences'],
+  animateur: ['Pédagogie', 'Humour', 'Sport'], instituteur: ['Pédagogie', 'Patience'], professeur: ['Pédagogie', 'Culture générale', 'Prise de parole'],
+  chercheur: ['Sciences', 'Culture générale'],
+  soldat: ['Self-défense', 'Sport', 'Orientation et survie'], agentMunicipal: ['Paperasse', 'Diplomatie'], policier: ['Self-défense', 'Lire les gens', 'Conduite'],
+  pompier: ['Premiers secours', 'Sport', 'Gestion du stress'], fonctionnaire: ['Droit', 'Paperasse', 'Leadership'],
+  musicien: ['Musique', 'Danse'], artisanArt: ['Créativité', 'Dessin', 'Couture', 'Bricolage'], photographe: ['Créativité', 'Dessin'],
+  journaliste: ['Culture générale', 'Prise de parole', 'Langue étrangère'], influenceur: ['Réseaux sociaux', 'Humour', 'Séduction'],
+  patron: ['Flair pour les affaires', 'Comptabilité', 'Négociation'], chefEquipe: ['Leadership', 'Diplomatie'], ingenieur: ['Sciences', 'Programmation'],
+  manager: ['Leadership', 'Négociation', 'Prise de parole'], avocat: ['Droit', 'Prise de parole', 'Négociation'],
+  entrepreneur: ['Flair pour les affaires', 'Leadership', 'Négociation'],
+  sportif: ['Sport', 'Natation', 'Randonnée et endurance'], coach: ['Sport', 'Pédagogie'],
+};
+EMPLOIS.forEach(j => { j.cs = COMPS_METIER[j.id] || []; });
+
+// Rêves qui passent par un métier : le personnage vise ces métiers quand il décroche un poste par une réussite.
+export const REVE_METIERS = {
+  'Ouvrir son propre commerce': ['commercant', 'patron', 'boulanger'],
+  'Diriger une entreprise': ['entrepreneur', 'manager', 'patron'],
+  'Devenir célèbre': ['influenceur', 'musicien', 'sportif', 'journaliste'],
+  'Monter sur scène': ['musicien'],
+  'Devenir champion dans un sport': ['sportif', 'coach'],
+  'Écrire un livre': ['journaliste', 'chercheur', 'professeur'],
+  'S\'engager pour une cause': ['educateur', 'journaliste', 'fonctionnaire', 'infirmier'],
+  'Vivre au calme près de la nature': ['exploitant', 'agronome', 'paysan', 'pecheur'],
+  'Construire sa maison de ses mains': ['macon', 'electricien'],
+  'Devenir riche': ['entrepreneur', 'avocat', 'medecin', 'banque'],
+  'Décrocher un diplôme prestigieux': ['medecin', 'avocat', 'chercheur', 'ingenieur'],
+  'Changer de métier': [],
+};
+// Rêves réalisés dès que le personnage exerce l'un de ces métiers.
+export const REVE_PAR_METIER = {
+  'Ouvrir son propre commerce': ['commercant', 'patron', 'boulanger'],
+  'Diriger une entreprise': ['entrepreneur', 'manager', 'patron'],
+  'Monter sur scène': ['musicien'],
+  'Devenir champion dans un sport': ['sportif'],
+  'Vivre au calme près de la nature': ['exploitant', 'paysan', 'pecheur'],
+};
+export const correspondances = (j, comps) => (j.cs || []).filter(c => comps?.includes(c));
 
 // Travail des enfants (OIT-UNICEF 2021) : 160 millions d'enfants, 70 % dans l'agriculture, 20 % dans les services, 10 % dans l'industrie.
 export const EMPLOIS_ENFANT = [
@@ -115,8 +175,9 @@ export function precarite(f) {
 export const seuilTravail = (n, ado) => (n < 2 ? 0 : Math.min(15, 3 * (n - 1) + (ado ? 3 : 0)));
 
 // Candidats et poids selon la fiche : études, pays, époque, caractéristiques, compétences, don.
-export function candidats(f, { enfant = false, sauf = null, famille = null, etudesBonus = 0 } = {}) {
+export function candidats(f, { enfant = false, sauf = null, famille = null, etudesBonus = 0, reussite = false } = {}) {
   const liste = enfant ? EMPLOIS_ENFANT : EMPLOIS;
+  const reves = REVE_METIERS[f.reve] || [];
   const out = [];
   for (const j of liste) {
     if (sauf && j.id === sauf) continue;
@@ -124,13 +185,22 @@ export function candidats(f, { enfant = false, sauf = null, famille = null, etud
     if (!enfant && (f.etudes < j.et[0] || f.etudes > j.et[1] + etudesBonus)) continue;
     if (j.de && f.anneeTravail < j.de) continue;
     if (j.a && f.anneeTravail > j.a) continue;
+    if (j.id === 'sportif' && !(f.comps?.includes('Sport') || (f.don && [].concat(j.don).includes(f.don)))) continue;
     let w = j.w[f.rev] ?? 1;
     const m = f.mods?.[j.carac] ?? 0;
     if (m >= 2) w *= 1.8; else if (m >= 1) w *= 1.3; else if (m <= -2) w *= 0.4; else if (m <= -1) w *= 0.7;
     if (j.comp && f.comps?.includes(j.comp)) w *= 2;
     if (j.don && f.don && [].concat(j.don).includes(f.don)) w *= 4;
     if (f.famillePrecedente && j.fam === f.famillePrecedente) w *= 2;
-    if (w > 0) out.push({ ...j, poids: w });
+    // Compétences : chaque compétence utile au métier le rend plus probable.
+    const nb = enfant ? 0 : correspondances(j, f.comps).length;
+    w *= nb ? 1 + (reussite ? 3 : 1.5) * nb : (reussite ? 0.35 : 1);
+    // Études : une réussite mène à un poste à la hauteur du diplôme, pas en dessous.
+    if (!enfant && reussite && f.etudes >= 2 && j.et[1] < f.etudes) w *= 0.15;
+    if (!enfant && reussite && j.et[0] >= Math.max(1, f.etudes - 1)) w *= 1.6;
+    // Rêve : le personnage vise les métiers qui le rapprochent de son rêve.
+    if (reves.includes(j.id)) w *= reussite ? 4 : 1.5;
+    if (w > 0) out.push({ ...j, poids: w, nbComp: nb });
   }
   return out.sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
 }
@@ -154,22 +224,22 @@ export function evolution({ sit, out, niveau, kept, job, f }) {
   const sansEmploi = !job || job.id === 'chomage';
   if (sansEmploi) {
     if (!ok && out !== 'prix') return null;
-    const j = choisir(candidats(f), kept + (out === 'chance' ? 6 : out === 'nette' ? 3 : 0));
+    const j = choisir(candidats(f, { reussite: true }), kept + (out === 'chance' ? 6 : out === 'nette' ? 3 : 0));
     return j.id === 'chomage' ? null : { type: 'embauche', job: j, txt: 'Vous retrouvez un emploi' };
   }
   if (out === 'galere' || (sit.id === 'restructuration' && out === 'echec' && niveau !== 'prudente')) {
     return { type: 'perte', job: CHOMAGE, txt: 'Vous perdez votre emploi' };
   }
   if (sit.id === 'reconversion' && ok) {
-    const j = choisir(candidats(f, { famille: job.fam, etudesBonus: 1 }), kept + 2);
+    const j = choisir(candidats(f, { famille: job.fam, etudesBonus: 1, reussite: true }), kept + 2);
     return j.id === 'chomage' ? null : { type: 'reconversion', job: j, txt: 'Reconversion réussie' };
   }
   if (out === 'chance' || (ok && niveau === 'audacieuse' && PROMO_IDS.includes(sit.id))) {
-    const plus = candidats({ ...f, famillePrecedente: job.fam }, { etudesBonus: 1 }).filter(j => j.p > job.p);
+    const plus = candidats({ ...f, famillePrecedente: job.fam }, { etudesBonus: 1, reussite: true }).filter(j => j.p > job.p);
     if (!plus.length) return null;
-    const meme = plus.filter(j => j.fam === job.fam);
-    const pool = (meme.length ? meme : plus).slice(0, 3);
-    const j = pool[Math.min(pool.length - 1, out === 'chance' ? 1 : 0)];
+    // Les postes les plus en lien avec les compétences, les études et le rêve d'abord.
+    const pool = [...plus].sort((a, b) => b.poids - a.poids).slice(0, 3).sort((a, b) => a.p - b.p);
+    const j = pool[out === 'chance' ? pool.length - 1 : 0];
     return { type: 'promotion', job: j, txt: 'Promotion' };
   }
   return null;
