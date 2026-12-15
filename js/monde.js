@@ -118,7 +118,7 @@ export const nationaliteDe = n => (n == null ? null : NATIONALITE.find(([max]) =
 
 // ---------- Niveau de vie selon le groupe de revenu du pays (d20) ----------
 // Calé pour retrouver les ordres de grandeur mondiaux : environ 10 % sous 3 $ par jour, 20 % au-dessus de 30 $.
-const XP = 'Extrême pauvreté (moins de 3 $ / jour)', MO = 'Revenu modeste (3 à 30 $ / jour)', CO = 'Confortable (plus de 30 $ / jour)', AI = 'Aisé (les 5 % les plus riches)';
+const XP = 'Extrême pauvreté (moins de 3 CHF / jour)', MO = 'Revenu modeste (3 à 33 CHF / jour)', CO = 'Confortable (plus de 33 CHF / jour)', AI = 'Aisé (les 5 % les plus riches)';
 export const NIVEAU_PAR_REVENU = {
   F: [[9, XP], [19, MO], [20, CO]],
   II: [[3, XP], [19, MO], [20, CO]],

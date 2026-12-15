@@ -1,6 +1,7 @@
 // Générateur de situations et de scènes : chaque situation tient compte de tout ce qui a été tiré
 // (époque, pays, niveau de vie, sexe, religion, nationalité, métier, études, proches, jauges, critiques récents).
 import * as MONDE from './monde.js';
+import { chf } from './rules.js';
 
 const choisir = (l, rnd) => l[Math.floor(rnd() * l.length)];
 
@@ -53,7 +54,7 @@ export function contexte(me, d, party, rnd = Math.random) {
     return n === 'Mère' ? 'votre mère' : n === 'Père' ? 'votre père' : n;
   };
   c.parent = () => { const p = c.proches.find(x => x.nom === 'Mère' || x.nom === 'Père'); return p ? (p.nom === 'Mère' ? 'votre mère' : 'votre père') : null; };
-  c.monnaie = (jours) => `${Math.max(1, Math.round(jours * c.revenuJour)).toLocaleString('fr-FR')} $`;
+  c.monnaie = (jours) => chf(Math.max(1, Math.round(jours * c.revenuJour)));
   c.ville = () => choisir(c.rev === 'F' ? ['au village', 'dans le bourg le plus proche', 'en ville, à deux heures de bus'] : ['en ville', 'dans votre quartier', 'au centre-ville', 'près de chez vous'], rnd);
   return c;
 }

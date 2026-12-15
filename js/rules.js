@@ -26,6 +26,16 @@ export function modOf(total) {
 }
 export const fmtMod = m => (m >= 0 ? '+' : '') + m;
 
+// ---------- Monnaie : le franc suisse (CHF) ----------
+// Les calculs restent en dollars internationaux (PPA, Banque mondiale) pour garder les ordres de grandeur mondiaux ;
+// l'affichage convertit en francs suisses au facteur de parité de pouvoir d'achat de la Suisse (environ 1,1 CHF par dollar PPA).
+export const CHF_PAR_DOLLAR = 1.1;
+export const enCHF = n => Math.round((n ?? 0) * CHF_PAR_DOLLAR * 10) / 10;
+export const chf = n => {
+  const x = (n ?? 0) * CHF_PAR_DOLLAR;
+  return (Math.abs(x) < 100 ? Math.round(x * 10) / 10 : Math.round(x)).toLocaleString('fr-CH') + ' CHF';
+};
+
 // ---------- Dés ----------
 export function die(sides) {
   const a = new Uint32Array(1);
@@ -50,9 +60,9 @@ export function rangeOf(spec) {
 // Économie mondiale : tout l'argent est en dollars internationaux (PPA), l'unité de la Banque mondiale.
 // Le niveau de vie de naissance (table N3) remplace l'ancienne origine sociale en euros.
 export const NIVEAUX = {
-  'Extrême pauvreté (moins de 3 $ / jour)': { court: 'Extrême pauvreté', base: 2, ep: 5, bonus: ['SFR'] },
-  'Revenu modeste (3 à 30 $ / jour)': { court: 'Revenu modeste', base: 10, ep: 50, choix: ['FOR', 'INT'] },
-  'Confortable (plus de 30 $ / jour)': { court: 'Confortable', base: 60, ep: 500, choix: ['ESP', 'CHA'] },
+  'Extrême pauvreté (moins de 3 CHF / jour)': { court: 'Extrême pauvreté', base: 2, ep: 5, bonus: ['SFR'] },
+  'Revenu modeste (3 à 33 CHF / jour)': { court: 'Revenu modeste', base: 10, ep: 50, choix: ['FOR', 'INT'] },
+  'Confortable (plus de 33 CHF / jour)': { court: 'Confortable', base: 60, ep: 500, choix: ['ESP', 'CHA'] },
   'Aisé (les 5 % les plus riches)': { court: 'Aisé', base: 150, ep: 3000, bonus: ['CHA'] },
 };
 export const FAMILLE = [null, 'Célibataire', 'Célibataire', 'En couple récent', 'En couple installé',
@@ -287,7 +297,7 @@ const app = k => ({ key: k, lab: APPARENCE[k].lab, dice: APPARENCE[k].dice });
 export const STEPS = [
   { id: 'naissance', titre: 'Naissance', age: 0, aide: 'Probabilités mondiales réelles : sur un d20 une face vaut 5 %, sur un d100 une face vaut 1 % (100 = « 00 »). Les 3d6 de caractéristiques sont le potentiel de départ ; l\'enfance les fera bouger. Tirez dans l\'ordre : région, pays, nationalité, puis niveau de vie et religion, qui dépendent du pays.',
     slots: [...Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice, when: t.when })),
-      ...CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6' }))] },
+      ...CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6', noJoker: true, carac: true }))] },
   { id: 'petite', titre: 'Petite enfance (0 à 5 ans)', age: 5, aide: 'Le jet de survie se fait au d100 selon le niveau de vie. L\'événement se lance au d20, plus le modificateur de niveau de vie.',
     slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, event: true }] },
   { id: 'enfance', titre: 'Enfance (6 à 11 ans)', age: 11, aide: 'Scolarité et événement : d20 plus le modificateur de niveau de vie.',
@@ -300,10 +310,10 @@ export const STEPS = [
       { key: 'travailAdo', lab: 'Travail avant 18 ans', dice: '1d20', noJoker: true, when: d => !d.travailEnfant && d.precAdo?.length >= 2 },
       { key: 'metierAdo', lab: 'Premier travail', dice: '1d20', when: d => d.travailAdoOk },
       { key: 'etudes', lab: 'Fin du secondaire II (apprentissage ou gymnase)', dice: '1d20' }] },
-  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec la maturité, un d20 décide entre travail et haute école (HES, HEP, université, EPF). Le métier précis se tire au moment où le personnage commence à travailler, d\'après toute sa fiche ; il changera selon les situations. Choisissez ensuite 3 compétences.',
+  { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec la maturité, un d20 décide entre travail et haute école (HES, HEP, université, EPF). Choisissez d\'abord 3 compétences : le métier précis se tire ensuite, au moment où le personnage commence à travailler, d\'après ses compétences, ses études, son rêve et toute sa fiche ; il changera selon les situations.',
     slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' },
       { key: 'voie', lab: 'Après la maturité : haute école ou travail', dice: '1d20', when: d => d.lyceeIdx === 2 },
-      { key: 'metier', lab: 'Métier', dice: '1d20', when: d => d.travail18 }] },
+      { key: 'metier', lab: 'Métier (d\'après vos compétences, vos études et votre rêve)', dice: '1d20', when: d => d.travail18 && d.compsChoisies }] },
 ];
 export const ALL_SLOTS = STEPS.flatMap(s => s.slots);
 
@@ -322,7 +332,7 @@ export function facteursMetier(ch, d, age, extra = {}) {
   const an = ch.annee ?? anneePartie;
   return { rev: d.lieu.famille?.rev || 'II', anneeTravail: an != null ? an + age : 2000, etudes: d.etudesIdx ?? 0, mods: d.mods,
     comps: [...(ch.compsInnees || []), ...(ch.comps || [])], don: naissanceResult('don', v(ch, 'don'), ch),
-    famillePrecedente: d.travailPrecoce?.job.fam, ...extra };
+    famillePrecedente: d.travailPrecoce?.job.fam, reve: v(ch, 'reve') ? REVES[v(ch, 'reve')] : null, ...extra };
 }
 // Travail des enfants : possible dès 2 facteurs de précarité réunis, après la petite enfance.
 function travailPrecoce(ch, d) {
@@ -372,7 +382,7 @@ export function derive(ch) {
   for (const { k } of CARACS) {
     const base = v(ch, k);
     if (base == null) { d.caracs[k] = null; d.mods[k] = 0; continue; }
-    let t = base + (bonus.has(k) ? 1 : 0) - (ori?.malus?.includes(k) ? 1 : 0) + (evCarac[k] || 0);
+    let t = base + (bonus.has(k) ? 1 : 0) - (ori?.malus?.includes(k) ? 1 : 0) + (evCarac[k] || 0) + (ch.caracVie?.[k] || 0);
     t = Math.max(3, Math.min(18, t));
     d.caracs[k] = t;
     d.mods[k] = modOf(t);
@@ -418,6 +428,8 @@ export function derive(ch) {
   d.competences = [...new Set([d.metier?.comp, ...(ch.compsInnees || []), ...(ch.comps || [])].filter(Boolean))];
   d.besoinChoix = !!(ori?.choix && !ori.choix.includes(ch.origineChoix));
   d.besoinChoixEv = EVENT_KEYS.some(k => d.events[k]?.choix && !ch.evChoix?.[k]);
+  d.compsChoisies = (ch.comps || []).length === 3;
+  d.pretComps = v(ch, 'epargne') != null && d.lyceeIdx != null && (d.lyceeIdx !== 2 || v(ch, 'voie') != null);
   d.stageDone = STEPS.map(st => st.slots.every(sl => (sl.when && !sl.when(d)) || v(ch, sl.key) != null));
   if (ch.age == null) d.age = STEPS.filter((st, i) => d.stageDone[i]).reduce((a, st) => Math.max(a, st.age), 0);
   d.complet = d.stageDone.every(Boolean) && !d.besoinChoix && !d.besoinChoixEv && (ch.comps || []).length === 3 && !d.mortEnfant;
@@ -765,7 +777,9 @@ export const LONGUEURS = {
   normale: { lab: 'Normale', ans: 5, scenes: '2 à 3 scènes par joueur et par chapitre', idee: 'une vie en deux ou trois soirées' },
   longue: { lab: 'Longue', ans: 2, scenes: '3 à 4 scènes par joueur et par chapitre', idee: 'une campagne au long cours' },
 };
-export const dureeChapitre = longueur => (LONGUEURS[longueur] || LONGUEURS.normale).ans;
+// Le premier chapitre adulte va toujours de 18 à 25 ans, quelle que soit la longueur de la partie.
+export const PREMIER_CHAPITRE = { de: 18, a: 25 };
+export const dureeChapitre = (longueur, age) => (age != null && age < PREMIER_CHAPITRE.a ? PREMIER_CHAPITRE.a - age : (LONGUEURS[longueur] || LONGUEURS.normale).ans);
 // Âges de contrôle de survie franchis entre deux âges : tous les 5 ans dès 50 ans, quelle que soit la longueur.
 export function controlesSurvie(avant, apres) {
   const out = [];
