@@ -609,9 +609,12 @@ function charTab() {
     return h('section', { class: 'card step' + (locked ? ' locked' : '') },
       h('h2', {}, h('span', { class: 'step-n mono', text: i + 1 }), step.titre),
       h('p', { class: 'muted', text: locked ? (d.mortEnfant ? 'La vie s\'est arrêtée avant cette étape.' : 'Se débloque quand l\'étape précédente est entièrement tirée.') : step.aide }),
+      locked ? null : contexteEtape(step, d),
       locked ? null : h('ul', { class: 'slots' }, step.slots.filter(slot => !slot.when || slot.when(d)).map(slot => {
         const r = me.rolls[slot.key];
-        const mod = slot.niv && d.nivMod ? h('span', { class: 'tag', text: `${R.fmtMod(d.nivMod)} niveau de vie` }) : null;
+        const ctxMod = slot.ecole ? d.ecoleMod : slot.ctx ? d.ctx[slot.ctx]?.malus || 0 : 0;
+        const mod = [slot.niv && d.nivMod ? h('span', { class: 'tag', text: `${R.fmtMod(d.nivMod)} niveau de vie` }) : null,
+          ctxMod ? h('span', { class: 'tag', title: slot.ecole ? 'Pays, époque et contexte (guerre, révolution…)' : d.ctx[slot.ctx]?.txt, text: `${R.fmtMod(ctxMod)} ${slot.ecole ? 'pays et époque' : 'contexte du pays'}` }) : null];
         const canJoker = r && !fige && !slot.event && !slot.noJoker && !me.rerollUsed && !me.pendingReroll && !d.mortEnfant;
         return h('li', { class: 'slot' },
           h('span', { class: 'slot-lab' }, slot.lab, h('span', { class: 'muted mono', text: ' ' + slot.dice })),
@@ -719,10 +722,10 @@ function applySideEffects(me, slot) {
   }
   if (slot.key === 'survieEnfant' && d.mortEnfant) {
     const age = Math.random() < 0.75 ? 0 : 1 + Math.floor(Math.random() * 4); // environ les trois quarts des décès avant 5 ans ont lieu la première année (UNICEF)
-    V.enregistrerMort(me, d, S.party, 'enfance', { age, jet: `Survie jusqu'à 5 ans : 1d100 (${me.rolls.survieEnfant.v}), mort à ${R.SURVIE_ENFANT[d.origine.court]} ou moins pour une famille « ${d.origine.court.toLowerCase()} ».` });
+    V.enregistrerMort(me, d, S.party, 'enfance', { age, jet: `Survie jusqu'à 5 ans : 1d100 (${me.rolls.survieEnfant.v}), mort à ${d.seuilSurvie} ou moins pour une famille « ${d.origine.court.toLowerCase()} »${S.party?.annee ? ' née en ' + S.party.annee : ''}.` });
   }
   if ((slot.key === 'metierEnfance' || slot.key === 'metierAdo') && d.travailPrecoce) me.compsInnees = [...new Set([...(me.compsInnees || []), 'Débrouille'])];
-  const eff = slot.event ? d.events[slot.key] : null;
+  const eff = slot.event ? d.events[slot.key] : (slot.key === 'horsEcole' || slot.key === 'horsEcoleAdo') ? d.voieHE : null;
   if (!eff) return;
   if (eff.proche) me.proches.push({ ...eff.proche });
   if (eff.comp) me.compsInnees = [...new Set([...(me.compsInnees || []), eff.comp])];
@@ -732,6 +735,25 @@ function applySideEffects(me, slot) {
   me.comps = (me.comps || []).filter(c => !(me.compsInnees || []).includes(c));
 }
 
+// Ce qui se passe dans le pays pendant l'étape : guerre, révolution, famine… et la richesse du pays à l'époque.
+function contexteEtape(step, d) {
+  if (!d.lieu?.pays || S.party?.annee == null) return null;
+  if (step.id === 'naissance') {
+    const g = d.ctx.revNaissance;
+    return g !== d.lieu.pays.rev ? h('p', { class: 'effets', text: `En ${S.party.annee}, ${d.lieu.pays.nom} est un pays à ${R.MONDE.GROUPES_REVENU[g]} (aujourd'hui : ${R.MONDE.GROUPES_REVENU[d.lieu.pays.rev]}) : le niveau de vie se tire sur la table de l'époque.` }) : null;
+  }
+  const cle = { petite: 'petite', enfance: 'enfance', ado: 'ado', adulte: 'jeune' }[step.id];
+  const tr = d.ctx[cle];
+  const l = [];
+  if (tr?.txt) l.push(`Dans le pays : ${tr.txt}.${step.id === 'adulte' ? (d.voieCtx && !d.horsEcole ? ` Après la maturité, ${R.fmtMod(d.voieCtx)} au jet de haute école${d.voieCtx <= -20 ? ' : les universités sont fermées' : ''}.` : '')
+    : tr.malus ? ` ${R.fmtMod(tr.malus)} aux événements${step.id === 'enfance' ? ' et à la scolarité' : step.id === 'ado' ? ' et aux études' : ''} ; les événements « sans histoire » sont remplacés par ce que vit le pays.` : ''}`);
+  if (step.id === 'enfance' && d.ctx.ecoleEpoque) l.push(`Époque : ${R.fmtMod(d.ctx.ecoleEpoque)} à la scolarité (l'école n'est pas encore pour tous).`);
+  if (step.id === 'petite' && d.ctx.survieMult > 1) l.push(`Époque : la mortalité infantile est bien plus forte qu'aujourd'hui.`);
+  if (d.horsEcole && (step.id === 'adulte' || (step.id === 'enfance' && d.horsEcole.etape === 'enfance') || (step.id === 'ado' && d.horsEcole.etape === 'ado')))
+    l.push(`Hors de l'école dès ${d.horsEcole.age} ans (${d.horsEcole.cause}) : plus aucune étude possible. ${step.id === 'adulte' ? 'Seuls les métiers sans diplôme sont accessibles.' : 'Le d20 choisit la voie parmi celles possibles dans ce pays, à cette époque.'}`);
+  return l.length ? h('p', { class: 'effets', text: l.join(' ') }) : null;
+}
+
 function describeSlot(key, d, me = S.me) {
   if (key in R.NAISSANCE) return d.naissance[key] || (me?.rolls?.[key] && R.PREALABLE[key] ? 'tirez d\'abord ' + R.PREALABLE[key] : '');
   if (R.CARACS.some(c => c.k === key)) return d.caracs[key] != null ? `${d.caracs[key]} (${R.fmtMod(d.mods[key])})` : '';
@@ -739,7 +761,7 @@ function describeSlot(key, d, me = S.me) {
     case 'epargne': return d.epargne != null ? euros(d.epargne) : 'tirez d\'abord le niveau de vie';
     case 'age': return d.age ? d.age + ' ans' : '';
     case 'famille': return d.famille || '';
-    case 'etudes': return d.lyceeIdx != null ? `${R.ETUDES[d.lyceeIdx]} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu et parcours ; CFC dès 6, maturité dès 11)` : '';
+    case 'etudes': return d.lyceeIdx != null ? `${R.ETUDES[d.lyceeIdx]} (score ${d.etudesScore}, dont ${R.fmtMod(d.etudesBonus)} milieu, parcours et contexte ; CFC dès 6, maturité dès 11)` : '';
     case 'voie': return d.voie ? `${d.voie.lab} (score ${d.voieScore}, dont ${R.fmtMod(d.voieMod)})` : '';
     case 'metier': return d.metier ? `${d.metier.lab} (${d.metier.famille})` : '';
     case 'travailEnfance': return d.travailEnfant == null ? '' : `${d.travailEnfant ? 'Doit travailler' : 'Reste un enfant'} (${d.seuilEnfance} ou moins ; facteurs : ${d.precEnfance.join(', ')})`;
@@ -748,9 +770,10 @@ function describeSlot(key, d, me = S.me) {
     case 'qualite': return d.qualite || '';
     case 'defaut': return d.defaut || '';
     case 'reve': return d.reve || '';
-    case 'survieEnfant': return d.mortEnfant == null ? 'tirez d\'abord le niveau de vie' : d.mortEnfant ? 'Décès dans la petite enfance' : 'Survit';
-    case 'scolarite': return d.scolarite?.txt || '';
-    case 'evPetite': case 'evEnfance': case 'evAdo': return d.events[key]?.txt || '';
+    case 'survieEnfant': return d.mortEnfant == null ? 'tirez d\'abord le niveau de vie' : `${d.mortEnfant ? 'Décès dans la petite enfance' : 'Survit'} (mort à ${d.seuilSurvie} ou moins)`;
+    case 'scolarite': return d.scolarite ? d.scolarite.txt + (d.scolarite.sortie ? ' : plus d\'études possibles' : '') : '';
+    case 'horsEcole': case 'horsEcoleAdo': return d.voieHE ? `${d.voieHE.lab} (score ${d.voieScore} parmi ${d.voiesPossibles.length} voies possibles ici)` : '';
+    case 'evPetite': case 'evEnfance': case 'evAdo': return d.events[key] ? d.events[key].txt + (d.events[key].ctx ? ` (${d.events[key].ctx})` : '') + (key === 'evAdo' && d.horsEcole?.etape === 'ado' ? ` · quitte l'école à ${d.horsEcole.age} ans, plus d'études possibles${d.horsEcole.voieForcee ? ' (' + d.voieHE?.lab.toLowerCase() + ')' : ''}` : '') : '';
     default: return d.apparence?.[key] || '';
   }
 }
@@ -759,7 +782,7 @@ function summaryCard(me, d) {
   return h('section', { class: 'card sheet' },
     h('p', { class: 'eyebrow', text: 'Fiche' }),
     h('h2', { text: me.nom || 'Personnage sans nom' }),
-    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, R.generation(S.party?.annee)?.nom, d.age && d.age + ' ans', d.famille, d.enEtudes ? 'étudiant' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ` (jusqu'à ${d.finEtudes} ans)` : d.metier?.lab, d.travailPrecoce && 'travaille depuis ' + d.travailPrecoce.age + ' ans', d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
+    h('p', { class: 'muted', text: [S.party?.annee && 'né' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ' en ' + S.party.annee, R.generation(S.party?.annee)?.nom, d.age && d.age + ' ans', d.famille, d.enEtudes ? 'étudiant' + (d.naissance?.sexe === 'Femme' ? 'e' : '') + ` (jusqu'à ${d.finEtudes} ans)` : d.metier?.lab, d.travailPrecoce && 'travaille depuis ' + d.travailPrecoce.age + ' ans', d.horsEcole && 'hors de l\'école dès ' + d.horsEcole.age + ' ans', d.voieHE && !d.voieHE.travail && d.voieHE.lab.split(' :')[0].toLowerCase(), d.etudes].filter(Boolean).join(' · ') || 'Lancez les dés ci-dessous pour donner vie à votre personnage.' }),
     h('div', { class: 'caracs' }, R.CARACS.map(c => h('div', { class: 'carac' },
       h('span', { class: 'carac-k', text: c.k }), h('span', { class: 'carac-mod mono', text: d.caracs[c.k] != null ? R.fmtMod(d.mods[c.k]) : '–' }),
       h('span', { class: 'muted mono', text: d.caracs[c.k] ?? '' })))),

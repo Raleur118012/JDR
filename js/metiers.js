@@ -85,6 +85,10 @@ export const EMPLOIS = [
   // Sport (rare : il faut un vrai talent ou un entraînement sérieux)
   J('sportif', 'Sportif professionnel', 'Sportive professionnelle', 11, [0, 4], 1.4, { F: 0.03, II: 0.05, IS: 0.08, E: 0.1 }, { carac: 'FOR', don: ['Talent sportif', 'Endurance hors norme'] }),
   J('coach', 'Entraîneur sportif', 'Entraîneuse sportive', 9, [1, 3], 1.0, { F: 0.1, II: 0.3, IS: 0.6, E: 0.8 }, { carac: 'FOR' }),
+  // Hors la loi : seulement pour qui a grandi dans une bande ou dans une milice.
+  J('trafiquant', 'Petit trafiquant', 'Petite trafiquante', 2, [0, 1], 1.1, { F: 0.4, II: 0.6, IS: 0.8, E: 0.8 }, { carac: 'INT', crime: true }),
+  J('receleur', 'Receleur', 'Receleuse', 2, [0, 1], 0.9, { F: 0.4, II: 0.5, IS: 0.6, E: 0.6 }, { carac: 'CHA', crime: true }),
+  J('milicien', 'Milicien', 'Milicienne', 10, [0, 1], 0.7, { F: 1, II: 1, IS: 0.5, E: 0.1 }, { carac: 'FOR', soldat: true }),
 ];
 
 // Compétences utiles à chaque métier : avoir l'une d'elles rend le métier bien plus probable,
@@ -92,6 +96,7 @@ export const EMPLOIS = [
 export const COMPS_METIER = {
   ouvAgri: ['Travail de force', 'Jardinage'], paysan: ['Jardinage', 'Travail de force', 'Débrouille'], pecheur: ['Natation', 'Orientation et survie'],
   exploitant: ['Jardinage', 'Comptabilité', 'Flair pour les affaires'], agronome: ['Sciences', 'Jardinage'],
+  trafiquant: ['Débrouille', 'Négociation', 'Lire les gens'], receleur: ['Débrouille', 'Vente'], milicien: ['Self-défense', 'Orientation et survie'],
   ambulant: ['Vente', 'Débrouille', 'Négociation'], caissier: ['Patience', 'Comptabilité'], vendeur: ['Vente', 'Négociation'],
   commercant: ['Vente', 'Flair pour les affaires', 'Comptabilité'], commercial: ['Vente', 'Négociation', 'Prise de parole'],
   plongeur: ['Travail de force', 'Patience'], serveur: ['Humour', 'Patience', 'Langue étrangère'], cuisinier: ['Cuisine', 'Gestion du stress'],
@@ -186,7 +191,9 @@ export function candidats(f, { enfant = false, sauf = null, famille = null, etud
     if (j.de && f.anneeTravail < j.de) continue;
     if (j.a && f.anneeTravail > j.a) continue;
     if (j.id === 'sportif' && !(f.comps?.includes('Sport') || (f.don && [].concat(j.don).includes(f.don)))) continue;
+    if ((j.crime && !f.crime) || (j.soldat && !f.soldat)) continue;
     let w = j.w[f.rev] ?? 1;
+    if (j.crime || j.soldat) w *= 4;
     const m = f.mods?.[j.carac] ?? 0;
     if (m >= 2) w *= 1.8; else if (m >= 1) w *= 1.3; else if (m <= -2) w *= 0.4; else if (m <= -1) w *= 0.7;
     if (j.comp && f.comps?.includes(j.comp)) w *= 2;

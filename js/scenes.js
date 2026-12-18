@@ -1,6 +1,7 @@
 // Générateur de situations et de scènes : chaque situation tient compte de tout ce qui a été tiré
 // (époque, pays, niveau de vie, sexe, religion, nationalité, métier, études, proches, jauges, critiques récents).
 import * as MONDE from './monde.js';
+import * as CTX from './contexte.js';
 import { chf } from './rules.js';
 
 const choisir = (l, rnd) => l[Math.floor(rnd() * l.length)];
@@ -17,7 +18,7 @@ export function contexte(me, d, party, rnd = Math.random) {
     me, d, age, annee, rnd,
     nom: me.nom || 'Votre personnage',
     prenom: (me.nom || '').split(' ')[MONDE.CULTURES[cultPays]?.ordre === 'nom' ? 1 : 0] || 'vous',
-    pays: pays?.nom || 'votre pays', region: L.region, rev: pays?.rev || 'II', cultPays,
+    pays: pays?.nom || 'votre pays', region: L.region, rev: pays ? CTX.revenuA(pays, annee) : 'II', cultPays,
     femme: sexe === 'Femme', sexe,
     e: sexe === 'Femme' ? 'e' : '', // accord : « né » / « née »
     religion: d.naissance?.religion || 'Sans religion',
@@ -32,6 +33,14 @@ export function contexte(me, d, party, rnd = Math.random) {
     etat: me.etat || {},
     vues: new Set(me.sitVues || []),
   };
+  // Ce que vit le pays cette année-là, et le parcours hors de l'école.
+  c.periodes = CTX.periodes(pays?.nom, L.region, annee);
+  c.types = new Set(c.periodes.map(p => p.type));
+  c.periode = t => c.periodes.find(p => p.type === t);
+  c.guerre = c.types.has('guerre'); c.revolution = c.types.has('revolution'); c.dictature = c.types.has('dictature');
+  c.famine = c.types.has('famine'); c.crise = c.types.has('crise'); c.epidemie = c.types.has('epidemie');
+  c.horsEcole = !!d.horsEcole; c.jamaisEcole = d.horsEcole?.cause === 'jamais scolarisé';
+  c.crime = !!d.voieHE?.crime || ['trafiquant', 'receleur'].includes(d.job?.id); c.soldat = !!d.voieHE?.soldat;
   c.pauvre = c.niveau === 'Extrême pauvreté';
   c.riche = c.niveau === 'Aisé';
   c.aise = c.niveau === 'Confortable' || c.riche;
@@ -60,39 +69,8 @@ export function contexte(me, d, party, rnd = Math.random) {
 }
 
 // ---------- Contexte historique (bandeau de la scène) ----------
-const HISTOIRE = [
-  { de: 1914, a: 1918, regions: ['Europe'], txt: 'La Grande Guerre ravage l\'Europe : les hommes sont au front, les familles comptent leurs morts.' },
-  { de: 1918, a: 1920, txt: 'La grippe espagnole tue des millions de personnes dans le monde.' },
-  { de: 1929, a: 1939, regions: ['Amériques', 'Europe'], txt: 'La Grande Dépression : usines fermées, files d\'attente pour du pain.' },
-  { de: 1937, a: 1945, regions: ['Asie'], txt: 'La guerre embrase l\'Asie, de la Chine au Pacifique.' },
-  { de: 1939, a: 1945, regions: ['Europe', 'Océanie'], txt: 'La Seconde Guerre mondiale : rationnement, bombardements, occupation.' },
-  { de: 1947, a: 1947, pays: ['Inde', 'Pakistan', 'Bangladesh'], txt: 'La partition de l\'Inde jette des millions de personnes sur les routes.' },
-  { de: 1950, a: 1953, pays: ['Corée du Sud', 'Corée du Nord'], txt: 'La guerre de Corée coupe le pays en deux.' },
-  { de: 1954, a: 1962, pays: ['Algérie', 'France'], txt: 'La guerre d\'Algérie déchire les familles des deux rives.' },
-  { de: 1955, a: 1975, pays: ['Viêt Nam'], txt: 'La guerre du Viêt Nam bombarde les villages et vide les campagnes.' },
-  { de: 1958, a: 1962, pays: ['Chine'], txt: 'Le Grand Bond en avant provoque une famine terrible.' },
-  { de: 1966, a: 1976, pays: ['Chine'], txt: 'La Révolution culturelle : on dénonce ses voisins, les écoles ferment.' },
-  { de: 1957, a: 1975, regions: ['Afrique'], txt: 'Les indépendances africaines : drapeaux neufs, espoirs immenses, États fragiles.' },
-  { de: 1948, a: 1994, pays: ['Afrique du Sud'], txt: 'L\'apartheid sépare les quartiers, les écoles et les vies.' },
-  { de: 1973, a: 1974, txt: 'Le choc pétrolier fait flamber les prix et monter le chômage.' },
-  { de: 1976, a: 1983, pays: ['Argentine', 'Chili'], txt: 'La dictature militaire fait disparaître des opposants.' },
-  { de: 1980, a: 1988, pays: ['Iran', 'Irak'], txt: 'La guerre Iran-Irak envoie toute une génération au front.' },
-  { de: 1985, a: 2005, regions: ['Afrique'], txt: 'Le sida frappe durement : presque chaque famille a un malade.' },
-  { de: 1989, a: 1992, regions: ['Europe'], txt: 'Le mur de Berlin tombe, le bloc soviétique s\'effondre ; tout change très vite.' },
-  { de: 1991, a: 1999, pays: ['Russie', 'Ukraine', 'Biélorussie', 'Moldavie', 'Ouzbékistan'], txt: 'Les années 1990 : salaires impayés, inflation, mafias.' },
-  { de: 1991, a: 1995, pays: ['Croatie', 'Bosnie-Herzégovine', 'Serbie', 'Slovénie'], txt: 'Les guerres de Yougoslavie déchirent les voisins d\'hier.' },
-  { de: 1994, a: 1994, pays: ['Rwanda', 'Burundi'], txt: 'Le génocide des Tutsi au Rwanda : cent jours d\'horreur.' },
-  { de: 1997, a: 1998, pays: ['Thaïlande', 'Indonésie', 'Corée du Sud', 'Malaisie', 'Philippines'], txt: 'La crise financière asiatique ruine épargnants et entreprises.' },
-  { de: 2008, a: 2010, regions: ['Amériques', 'Europe'], txt: 'La crise financière de 2008 : saisies, licenciements, banques en faillite.' },
-  { de: 2011, a: 2013, pays: ['Égypte', 'Tunisie', 'Libye', 'Syrie', 'Yémen'], txt: 'Les printemps arabes : la rue renverse les régimes, puis le chaos s\'installe parfois.' },
-  { de: 2011, a: 2024, pays: ['Syrie'], txt: 'La guerre civile syrienne détruit des villes entières et jette des millions de gens sur les routes.' },
-  { de: 2020, a: 2021, txt: 'La pandémie de Covid-19 : confinements, masques, hôpitaux saturés.' },
-  { de: 2022, a: 2030, pays: ['Ukraine', 'Russie'], txt: 'La guerre en Ukraine : sirènes, mobilisation, familles séparées.' },
-];
 export function contexteHistorique(c) {
-  if (c.annee == null) return null;
-  const h = HISTOIRE.filter(x => c.annee >= x.de && c.annee <= x.a && (!x.regions || x.regions.includes(c.region)) && (!x.pays || x.pays.includes(c.pays)));
-  return h.length ? h.at(-1).txt : null;
+  return c.annee == null ? null : CTX.repere(c.pays, c.region, c.annee);
 }
 export function epoque(c) {
   const y = c.annee;
@@ -210,7 +188,7 @@ export const SITUATIONS = [
   // --- Démarches ---
   T({ id: 'papiers', titre: 'Papiers et titre de séjour', dom: 'Démarches', carac: 'ESP', dd: 14, comp: 'Paperasse', cond: c => c.immigre || c.double, poids: 4,
     scene: c => `Votre titre de séjour expire dans deux mois${c.double ? ', ou c\'est votre double nationalité qu\'on conteste' : ''}. Au guichet, ${c.pnj()} réclame un document qui n'existe ${c.origine ? 'plus en ' + c.origine : 'nulle part'}.` }),
-  T({ id: 'examen', titre: 'Examen ou concours décisif', dom: 'Démarches', carac: 'ESP', dd: 15, cond: c => c.age < 35 && (c.annee == null || c.annee >= 1920),
+  T({ id: 'examen', titre: 'Examen ou concours décisif', dom: 'Démarches', carac: 'ESP', dd: 15, cond: c => !c.horsEcole && !c.guerre && c.age < 35 && (c.annee == null || c.annee >= 1920),
     scene: c => `Un concours, un permis ou un diplôme du soir : ${c.etudes <= 1 ? 'votre revanche sur l\'école' : 'la marche suivante'}. Il reste trois semaines et vous travaillez à côté.` }),
   T({ id: 'aide', titre: 'Demander une aide', dom: 'Démarches', carac: 'ESP', dd: 14, comp: 'Paperasse', cond: c => !c.riche && c.rev !== 'F',
     scene: c => `Une aide existe pour les gens dans votre situation. Le dossier fait vingt pages, ${c.annee >= 2010 ? 'le site plante' : 'le bureau n\'ouvre que le mardi matin'}, et ${c.pnj()} au guichet a l'air épuisé.` }),
@@ -223,19 +201,19 @@ export const SITUATIONS = [
     scene: c => `Il manque des années de cotisation ${c.metier.startsWith('Sans emploi') || c.pauvre ? 'parce que vous avez souvent travaillé sans contrat' : 'que personne ne retrouve'}. La pension pourrait être maigre.` }),
   // --- Histoire : situations liées à l'époque et au pays ---
   T({ id: 'guerre', titre: 'La guerre frappe à la porte', dom: 'Santé', carac: 'SFR', dd: 16, poids: 6,
-    cond: c => c.age >= 16 && (c.entre(1914, 1918) && c.dans('Europe') || c.entre(1939, 1945) && c.dans('Europe', 'Asie', 'Océanie') || c.entre(1955, 1975) && c.enPays('Viêt Nam') || c.entre(1980, 1988) && c.enPays('Iran', 'Irak') || c.entre(1991, 1995) && c.enPays('Croatie', 'Bosnie-Herzégovine', 'Serbie') || c.entre(2011, 2024) && c.enPays('Syrie') || c.entre(2022, 2030) && c.enPays('Ukraine', 'Russie')),
+    cond: c => c.age >= 16 && c.guerre,
     scene: c => c.femme
-      ? `Les hommes sont partis, la ville est bombardée ou menacée. Vous tenez la maison, le ravitaillement, les enfants des autres. Une nuit, les sirènes ne s'arrêtent pas.`
-      : `L'ordre de mobilisation arrive. ${c.parent() ? c.parent() + ' pleure en silence.' : ''} Vous partez au front, ou vous cherchez un moyen d'y échapper.`,
+      ? `${c.periode('guerre').nom[0].toUpperCase() + c.periode('guerre').nom.slice(1)} : les hommes sont partis, la ville est bombardée ou menacée. Vous tenez la maison, le ravitaillement, les enfants des autres. Une nuit, les sirènes ne s'arrêtent pas.`
+      : `${c.periode('guerre').nom[0].toUpperCase() + c.periode('guerre').nom.slice(1)} : ${c.soldat ? 'vos anciens chefs de milice viennent vous rechercher' : 'l\'ordre de mobilisation arrive'}. ${c.parent() ? c.parent() + ' pleure en silence.' : ''} Vous partez au front, ou vous cherchez un moyen d'y échapper.`,
     enjeu: () => 'Réussite : vous traversez cette période. Échec critique : danger de mort.' }),
   T({ id: 'crise29', titre: 'La Grande Dépression', dom: 'Argent', carac: 'SFR', dd: 16, poids: 5, cond: c => c.entre(1929, 1936) && c.dans('Amériques', 'Europe'),
     scene: c => `La banque a fermé ses portes avec vos économies dedans. Des files de chômeurs s'allongent devant les soupes populaires.` }),
   T({ id: 'exode', titre: 'Fuir', dom: 'Démarches', carac: 'ADR', dd: 16, poids: 5,
-    cond: c => c.entre(1947, 1947) && c.enPays('Inde', 'Pakistan', 'Bangladesh') || c.entre(1940, 1945) && c.dans('Europe') || c.entre(1994, 1994) && c.enPays('Rwanda') || c.entre(2012, 2020) && c.enPays('Syrie') || c.entre(1975, 1980) && c.enPays('Viêt Nam', 'Cambodge'),
+    cond: c => c.guerre && c.periodes.some(p => p.type === 'guerre' && c.annee - p.de >= 1) || c.entre(1975, 1980) && c.enPays('Viêt Nam', 'Cambodge'),
     scene: c => `Il faut partir, tout de suite, avec ce qu'on peut porter. Les routes sont dangereuses, les frontières se ferment. ${c.pnj()} connaît un passeur, mais il demande tout ce que vous avez.` }),
-  T({ id: 'revolution', titre: 'Dénonciations', dom: 'Relations', carac: 'SFR', dd: 15, poids: 5, cond: c => c.entre(1966, 1976) && c.enPays('Chine'),
+  T({ id: 'revolution', titre: 'Dénonciations', dom: 'Relations', carac: 'SFR', dd: 15, poids: 5, cond: c => c.periodes.some(p => p.nom === 'la Révolution culturelle'),
     scene: c => `Au comité de quartier, ${c.pnj()} vous accuse d'« esprit bourgeois ». On vous demande de critiquer publiquement vos propres parents.` }),
-  T({ id: 'famine', titre: 'La faim', dom: 'Santé', carac: 'FOR', dd: 16, poids: 6, cond: c => c.entre(1959, 1961) && c.enPays('Chine') || c.entre(1983, 1985) && c.enPays('Éthiopie') || c.entre(1943, 1944) && c.enPays('Inde', 'Bangladesh') || c.entre(1932, 1933) && c.enPays('Ukraine'),
+  T({ id: 'famine', titre: 'La faim', dom: 'Santé', carac: 'FOR', dd: 16, poids: 6, cond: c => c.famine,
     scene: c => `Les récoltes ont disparu. On mange des racines, de l'écorce. Les plus faibles du village s'éteignent un à un.` }),
   T({ id: 'chuteurss', titre: 'Le monde d\'avant s\'écroule', dom: 'Argent', carac: 'INT', dd: 15, poids: 4, cond: c => c.entre(1990, 1998) && c.enPays('Russie', 'Ukraine', 'Biélorussie', 'Moldavie', 'Ouzbékistan', 'Roumanie', 'Bulgarie', 'Pologne'),
     scene: c => `Votre salaire n'est plus versé depuis trois mois, la monnaie ne vaut plus rien. ${c.pnj('Homme')} propose une affaire louche mais lucrative.` }),
@@ -250,6 +228,26 @@ export const SITUATIONS = [
     enjeu: () => 'Réussite : une place dans le nouvel État. Échec : vous restez sur le bord de la route.' }),
   T({ id: 'apartheid', titre: 'Le laissez-passer', dom: 'Démarches', carac: 'SFR', dd: 16, poids: 4, cond: c => c.entre(1950, 1993) && c.enPays('Afrique du Sud'),
     scene: c => `Un policier exige votre laissez-passer pour entrer dans le quartier « réservé ». ${c.pnj()} a été arrêté hier pour moins que ça.` }),
+  T({ id: 'soulevement', titre: 'La rue se soulève', dom: 'Relations', carac: 'CHA', dd: 15, poids: 5,
+    cond: c => c.revolution && !c.periodes.some(p => p.nom === 'la Révolution culturelle') && c.age >= 16,
+    scene: c => `${c.periode('revolution').txt} ${c.pnj()} vous presse de descendre dans la rue ; ${c.parent() || 'votre famille'} vous supplie de rester à l'abri.`,
+    enjeu: () => 'Réussite : vous êtes du bon côté quand le vent tourne (réputation +1). Échec : arrêté, blessé ou mis à l\'écart.' }),
+  T({ id: 'policePolitique', titre: 'La police politique', dom: 'Démarches', carac: 'SFR', dd: 15, poids: 3, cond: c => c.dictature && c.age >= 18,
+    scene: c => `${c.periode('dictature').txt} Deux hommes en civil vous attendent en bas de chez vous. Ils veulent savoir ce que ${c.pnj()}, un collègue, dit le soir quand il a bu.`,
+    enjeu: () => 'Réussite : vous vous en sortez sans trahir personne. Échec : interrogatoire, fichage, carrière bloquée.' }),
+  T({ id: 'criseLocale', titre: 'L\'argent ne vaut plus rien', dom: 'Argent', carac: 'INT', dd: 15, poids: 4,
+    cond: c => c.crise && !c.entre(1929, 1936) && !c.entre(2008, 2011) && !(c.entre(1990, 1998) && c.periode('crise')?.nom === 'l\'effondrement post-soviétique'),
+    scene: c => `${c.periode('crise').txt} Les prix changent chaque semaine. ${c.pnj()} vous conseille de tout changer en dollars ou en or, tant qu'il est temps.` }),
+  T({ id: 'epidemieLocale', titre: 'L\'épidémie', dom: 'Santé', carac: 'FOR', dd: 14, poids: 4, cond: c => c.epidemie && !c.entre(2020, 2021) && !(c.dans('Afrique') && c.entre(1985, 2005)),
+    scene: c => `${c.periode('epidemie').txt} Dans votre rue, ${c.pnj()} est tombé malade hier.` }),
+  // --- Hors de l'école : la vie sans diplôme, la rue, la bande ---
+  T({ id: 'coup', titre: 'Un coup facile', dom: 'Argent', carac: 'INT', dd: 15, poids: c => c.crime ? 5 : 2, cond: c => c.crime || (c.horsEcole && (c.pauvre || c.rev === 'F') && c.age < 40),
+    scene: c => `${c.pnj('Homme')}, ${c.crime ? 'un ancien de la bande' : 'une connaissance du quartier'}, a un plan : une livraison à faire, un entrepôt mal gardé, ${c.monnaie(30)} pour une nuit de travail. Personne ne posera de questions… sauf la police, si ça tourne mal.`,
+    enjeu: () => 'Réussite : de l\'argent vite gagné. Échec : arrestation, prison ou règlement de comptes.' }),
+  T({ id: 'illettre', titre: 'Un papier impossible à lire', dom: 'Démarches', carac: 'INT', dd: 14, poids: 3, cond: c => c.horsEcole,
+    scene: c => `${c.annee >= 2005 ? 'Un formulaire en ligne' : 'Un contrat'} qu'il faut signer avant vendredi. ${c.jamaisEcole ? 'Vous n\'avez jamais appris à lire' : 'Vous avez quitté l\'école trop tôt pour comprendre ce jargon'}, et ${c.pnj()} vous presse de signer « là, en bas ».` }),
+  T({ id: 'souvenirs', titre: 'Les nuits de la guerre', dom: 'Santé', carac: 'SFR', dd: 15, poids: 3, cond: c => c.soldat && c.age < 50,
+    scene: c => `Un bruit de pétard dans la rue, et vous voilà de nouveau au milieu des combats, l'arme à la main. ${c.pnj()} remarque que vous ne dormez plus.` }),
   T({ id: 'migration', titre: 'Partir chercher mieux ailleurs', dom: 'Démarches', carac: 'ADR', dd: 15, cond: c => (c.rev === 'F' || c.pauvre || c.rev === 'II') && c.age >= 18 && c.age < 40, poids: 2,
     scene: c => `${c.pnj('Homme')}, un cousin parti ${c.region === 'Afrique' ? 'en Europe' : c.region === 'Amériques' ? 'aux États-Unis' : 'dans un pays du Golfe'}, envoie des photos et de l'argent. Il dit qu'il y a du travail. Le voyage coûte ${c.monnaie(200)}, et il est risqué.`,
     enjeu: () => 'Réussite : vous partez et trouvez un travail (revenu × 2, mais loin des proches). Échec : argent perdu, retour à la case départ.' }),
@@ -270,21 +268,29 @@ export function ajustements(t, c) {
   if (t.dom === 'Travail') {
     if (c.etudes >= 4) a.push([-1, 'diplômé' + c.e]);
     if (c.etudes === 0) a.push([1, 'sans diplôme']);
+    if (c.guerre) a.push([2, 'pays en guerre']);
   }
   if (t.dom === 'Santé') {
     if (c.rev === 'F') a.push([2, 'système de santé limité']);
     if (c.rev === 'E') a.push([-1, 'bons soins']);
     if (c.age >= 65) a.push([2, 'âge']);
   }
+  if (t.dom === 'Santé' && (c.guerre || c.famine)) a.push([2, c.guerre ? 'guerre dans le pays' : 'famine']);
+  if (t.dom === 'Argent' && (c.guerre || c.crise)) a.push([1, c.guerre ? 'économie de guerre' : 'crise économique']);
+  if (t.dom === 'Démarches' && c.dictature) a.push([1, 'régime autoritaire']);
+  if (t.dom === 'Démarches' && c.horsEcole) a.push([c.jamaisEcole ? 2 : 1, c.jamaisEcole ? 'jamais allé' + c.e + ' à l\'école' : 'école quittée tôt']);
   if (t.dom === 'Relations' && c.moral < 5) a.push([1, 'moral bas']);
   if (t.dom === 'Relations' && c.proches.length >= 4) a.push([-1, 'bien entouré' + c.e]);
   return a;
 }
 
 // Liste des situations possibles avec leur poids (sans celles déjà vécues récemment).
+// En temps de guerre, de famine ou de révolution, la vie ordinaire passe au second plan.
+const CALMES = new Set(['augmentation', 'techno', 'placement', 'achat', 'fete', 'reve', 'heritage', 'retraite', 'aide', 'logement']);
 export function possibles(c) {
   const ok = SITUATIONS.filter(t => t.cond(c) && !c.vues.has(t.id));
-  return ok.map(t => ({ t, w: typeof t.poids === 'function' ? t.poids(c) : t.poids })).filter(x => x.w > 0);
+  const trouble = c.guerre || c.famine ? 0.25 : c.revolution ? 0.5 : 1;
+  return ok.map(t => ({ t, w: (typeof t.poids === 'function' ? t.poids(c) : t.poids) * (CALMES.has(t.id) ? trouble : 1) })).filter(x => x.w > 0);
 }
 
 // n : résultat du d20 (1 à 20) qui choisit parmi les situations possibles, au prorata de leur poids.
@@ -302,10 +308,11 @@ export function genererSituation(me, d, party, n, rnd = Math.random) {
   const dd = Math.max(5, Math.min(25, pick.dd + aj.reduce((s, [v]) => s + v, 0)));
   const comp = pick.comp === 'métier' ? c.comp : pick.comp;
   const lieu = [c.pays, c.annee].filter(Boolean).join(', ');
+  const scene = majuscules(pick.scene(c).replace(/\s+/g, ' ').trim());
+  const histoire = contexteHistorique(c);
   return {
     id: pick.id, ton, titre: pick.titre, txt: pick.titre, dom: pick.dom, carac: pick.carac, dd, ddBase: pick.dd, ajust: aj, comp, n,
-    lieu, histoire: contexteHistorique(c), epoque: epoque(c),
-    scene: majuscules(pick.scene(c).replace(/\s+/g, ' ').trim()),
+    lieu, histoire: scene.startsWith(histoire) ? null : histoire, epoque: epoque(c), scene,
     enjeu: pick.enjeu ? pick.enjeu(c) : null,
   };
 }
@@ -369,6 +376,13 @@ export const REPONSES = {
   sida: R3('crise', ['Refuser le test', 'SFR'], ['Faire le test', 'SFR'], ['Faire le test et en parler autour de vous', 'CHA']),
   independance: R3('chance', ['Garder votre place actuelle', 'SFR'], ['Postuler dans la nouvelle administration', 'ESP'], ['Vous lancer en politique', 'CHA']),
   apartheid: R3('crise', ['Présenter vos papiers sans un mot', 'SFR'], ['Négocier calmement', 'CHA'], ['Refuser et militer', 'SFR']),
+  soulevement: R3('crise', ['Rester chez vous et attendre', 'SFR'], ['Aider les blessés sans prendre parti', 'CHA'], ['Prendre la tête du cortège', 'CHA']),
+  policePolitique: R3('crise', ['Dire ce qu\'ils veulent entendre, sans rien de grave', 'SFR'], ['Faire l\'idiot et ne rien savoir', 'INT'], ['Refuser de parler', 'SFR']),
+  criseLocale: R3('crise', ['Se serrer la ceinture', 'SFR'], ['Changer vos économies en dollars ou en or', 'INT'], ['Spéculer sur la pénurie', 'INT']),
+  epidemieLocale: R3('crise', ['S\'isoler avec la famille', 'SFR'], ['Suivre les consignes et soigner les proches', 'ESP'], ['Continuer à travailler malgré tout', 'FOR']),
+  coup: R3('crise', ['Refuser poliment', 'SFR'], ['Faire le guet, sans plus', 'ADR'], ['Mener le coup vous-même', 'INT']),
+  illettre: R3('quotidien', ['Signer sans comprendre', 'SFR'], ['Demander à quelqu\'un de confiance de vous le lire', 'CHA'], ['Refuser de signer et exiger des explications', 'INT']),
+  souvenirs: R3('crise', ['Serrer les dents et ne rien dire', 'SFR'], ['En parler à un proche', 'CHA'], ['Retourner voir vos anciens compagnons d\'armes', 'SFR']),
   migration: R3('chance', ['Rester et économiser', 'SFR'], ['Partir légalement, en prenant le temps', 'ESP'], ['Partir tout de suite, par n\'importe quel moyen', 'ADR']),
 };
 export const NIVEAUX_REPONSE = [

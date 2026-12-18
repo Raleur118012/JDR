@@ -1,7 +1,9 @@
 import * as MONDE from './monde.js';
 import * as MET from './metiers.js';
+import * as CTX from './contexte.js';
 export { MET };
 export { MONDE };
+export { CTX };
 
 // Règles de « Vies Ordinaires » v0.1 : tables et calculs, sans interface.
 
@@ -210,7 +212,7 @@ export function naissanceResult(key, n, ch) {
       if (!L.origine) return L.nat === 'double' ? 'Double nationalité (tirez l\'origine des parents)' : 'Étrangère (tirez l\'origine des parents)';
       return L.nat === 'double' ? `${L.pays.nom} et ${L.origine.nom}` : `${L.origine.nom} (parents immigrés)`;
     case 'originePays': return L.origine ? L.origine.nom : null;
-    case 'niveau': return L.pays ? pick(MONDE.NIVEAU_PAR_REVENU[L.pays.rev], n) : null;
+    case 'niveau': return L.pays ? pick(MONDE.NIVEAU_PAR_REVENU[CTX.revenuA(L.pays, ch.annee ?? anneePartie)], n) : null;
     case 'religion': return L.famille ? pick(MONDE.PROFILS_RELIGION[L.famille.rel], n) : null;
   }
   return null;
@@ -238,7 +240,53 @@ export const NIV_MOD = { 'Extrême pauvreté': -3, 'Revenu modeste': 0, 'Confort
 export const SURVIE_ENFANT = { 'Extrême pauvreté': 7, 'Revenu modeste': 4, 'Confortable': 1, 'Aisé': 1 };
 
 // UNESCO (2024) : environ 10 % des enfants en âge du primaire et 31 % des jeunes en âge du lycée sont hors de l'école.
-export const SCOLARITE = [[2, { txt: 'Jamais scolarisé', etudes: -6 }], [6, { txt: 'Sortie de l\'école avant le secondaire II', etudes: -3 }], [20, { txt: 'Scolarité complète', etudes: 0 }]];
+// Une sortie de l'école est définitive : plus d'études possibles, l'enfant prend une autre voie (travail, rue, bande…).
+export const SCOLARITE = [[2, { txt: 'Jamais scolarisé', etudes: -6, sortie: true }], [6, { txt: 'Sortie de l\'école avant le secondaire II', etudes: -3, sortie: true }], [20, { txt: 'Scolarité complète', etudes: 0 }]];
+// Le jet de scolarité dépend aussi du pays à l'époque : l'école obligatoire est bien appliquée dans les pays riches.
+export const SCOLARITE_REV = { F: -1, II: 2, IS: 4, E: 6 };
+
+// ---------- Hors de l'école : ce que devient l'enfant ----------
+// Le d20 (+ niveau de vie) choisit dans l'échelle des voies possibles, de la plus dure à la moins dure ;
+// chaque voie y occupe une part proportionnelle à sa fréquence selon le pays, l'époque et le contexte.
+// OIT-UNICEF (2021) : 160 millions d'enfants au travail ; UNICEF : 12 millions de mariages d'enfants par an ;
+// ONU : des dizaines de milliers d'enfants soldats dans les conflits armés.
+const V_ = (k, lab, fx, w) => ({ k, lab, ...fx, w });
+export const VOIES_HORS_ECOLE = [
+  V_('soldat', 'Enfant soldat dans une armée ou une milice : +1 FOR, -2 SFR, compétence Self-défense', { carac: { FOR: 1, SFR: -2 }, comp: 'Self-défense', soldat: true },
+    x => (x.types.has('guerre') ? 2.5 : 0)),
+  V_('bande', 'Une bande du quartier : vols et petits trafics, compétence Débrouille', { carac: { SFR: 1 }, comp: 'Débrouille', crime: true },
+    x => ({ F: 0.8, II: 1.2, IS: 1.5, E: 1.5 }[x.rev] * (x.types.has('crise') || x.types.has('guerre') ? 1.5 : 1) * (x.femme ? 0.4 : 1))),
+  V_('rue', 'La rue : mendicité et débrouille, -1 FOR, compétence Débrouille', { carac: { FOR: -1 }, comp: 'Débrouille', rue: true },
+    x => ({ F: 1.5, II: 1.2, IS: 0.8, E: 0.4 }[x.rev] * (x.types.has('guerre') || x.types.has('famine') ? 1.5 : 1) * (x.niveau === 'Extrême pauvreté' ? 2 : 1))),
+  V_('mariage', 'Mariée très jeune par la famille : un conjoint imposé (lien 2), -1 SFR', { carac: { SFR: -1 }, proche: { nom: 'Conjoint', type: 'famille', lien: 2 }, mariage: true },
+    x => (x.femme ? ({ F: 3, II: 2, IS: 0.8, E: 0.1 }[x.rev]) * (x.annee < 1950 ? 2 : 1) : 0)),
+  V_('maison', 'Tâches de la maison et soin des plus petits, compétence Cuisine', { comp: 'Cuisine' },
+    x => ({ F: 2, II: 2, IS: 1, E: 0.5 }[x.rev] * (x.femme ? 3 : 0.5))),
+  V_('campagne', 'Envoyé travailler aux champs par le régime : +1 FOR, compétence Jardinage', { carac: { FOR: 1 }, comp: 'Jardinage', travail: 'eChamps' },
+    x => (x.types.has('revolution') ? 1.5 : 0)),
+  V_('travail', 'Travail des enfants : un premier travail se tire ensuite, compétence Débrouille', { comp: 'Débrouille', travail: true },
+    x => ({ F: 6, II: 5, IS: 3, E: 2 }[x.rev] * (x.annee < 1950 ? 1.5 : 1))),
+];
+export function voiesHorsEcole(x) {
+  return VOIES_HORS_ECOLE.map(o => ({ ...o, poids: o.w(x) })).filter(o => o.poids > 0);
+}
+export function choisirVoie(liste, score) {
+  const total = liste.reduce((a, o) => a + o.poids, 0);
+  const cible = Math.max(0.5, Math.min(19.5, score - 0.5)) / 20 * total;
+  let cum = 0;
+  for (const o of liste) { cum += o.poids; if (cible < cum) return o; }
+  return liste[liste.length - 1];
+}
+// Hors de l'école, les événements scolaires deviennent des événements de la vie hors de l'école.
+export const SANS_ECOLE = {
+  'Harcèlement à l\'école': E_('Brimades des plus grands : -1 CHA', { carac: { CHA: -1 } }),
+  'Enseignant marquant': E_('Un aîné vous apprend à lire et à compter : +1 ESP', { carac: { ESP: 1 } }),
+  'Bourse ou école d\'excellence': E_('Un patron vous prend sous son aile : compétence Négociation', { comp: 'Négociation' }),
+  'Décrochage scolaire': E_('Premiers ennuis avec la police : -1 SFR', { carac: { SFR: -1 } }),
+  'Excellent élève': E_('Autodidacte : +1 ESP', { carac: { ESP: 1 } }),
+  'Un mentor': E_('Un mentor : compétence Leadership', { comp: 'Leadership' }),
+};
+function E_(txt, fx = {}) { return { txt, ...fx }; }
 
 const E = (txt, fx = {}) => ({ txt, ...fx });
 export const EVENEMENTS_ENFANCE = {
@@ -299,17 +347,19 @@ export const STEPS = [
     slots: [...Object.entries(NAISSANCE).map(([key, t]) => ({ key, lab: t.lab, dice: t.dice, when: t.when })),
       ...CARACS.map(c => ({ key: c.k, lab: `${c.nom} (${c.k})`, dice: '3d6', noJoker: true, carac: true }))] },
   { id: 'petite', titre: 'Petite enfance (0 à 5 ans)', age: 5, aide: 'Le jet de survie se fait au d100 selon le niveau de vie. L\'événement se lance au d20, plus le modificateur de niveau de vie.',
-    slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, event: true }] },
+    slots: [{ key: 'survieEnfant', lab: 'Survie jusqu\'à 5 ans', dice: '1d100', noJoker: true }, { key: 'evPetite', lab: 'Événement de la petite enfance', dice: '1d20', niv: true, ctx: 'petite', event: true }] },
   { id: 'enfance', titre: 'Enfance (6 à 11 ans)', age: 11, aide: 'Scolarité et événement : d20 plus le modificateur de niveau de vie.',
-    slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, event: true },
-      { key: 'travailEnfance', lab: 'Travail des enfants', dice: '1d20', noJoker: true, when: d => d.precEnfance?.length >= 2 },
-      { key: 'metierEnfance', lab: 'Premier travail', dice: '1d20', when: d => d.travailEnfant }] },
+    slots: [{ key: 'scolarite', lab: 'Scolarité', dice: '1d20', niv: true, ctx: 'enfance', ecole: true }, { key: 'qualite', lab: 'Qualité', dice: '1d10' }, { key: 'evEnfance', lab: 'Événement de l\'enfance', dice: '1d20', niv: true, ctx: 'enfance', event: true },
+      { key: 'horsEcole', lab: 'Hors de l\'école : ce que devient l\'enfant', dice: '1d20', niv: true, when: d => d.horsEcole?.etape === 'enfance' },
+      { key: 'travailEnfance', lab: 'Travail des enfants', dice: '1d20', noJoker: true, when: d => !d.horsEcole && d.precEnfance?.length >= 2 },
+      { key: 'metierEnfance', lab: 'Premier travail', dice: '1d20', when: d => d.travailEnfant && typeof d.voieHE?.travail !== 'string' }] },
   { id: 'ado', titre: 'Adolescence (12 à 17 ans)', age: 17, aide: 'Le corps et le caractère se fixent. Le niveau en fin de secondaire II se tire en dernier : 1d20 + ESP + niveau de vie + scolarité + événements + particularité. 6 à 10 : CFC (apprentissage) ; 11 et plus : maturité.',
     slots: [app('taille'), app('silhouette'), app('cheveux'), app('style'), app('signe'), { key: 'defaut', lab: 'Défaut', dice: '1d10' }, { key: 'reve', lab: 'Rêve', dice: '1d20' },
-      { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, event: true },
-      { key: 'travailAdo', lab: 'Travail avant 18 ans', dice: '1d20', noJoker: true, when: d => !d.travailEnfant && d.precAdo?.length >= 2 },
-      { key: 'metierAdo', lab: 'Premier travail', dice: '1d20', when: d => d.travailAdoOk },
-      { key: 'etudes', lab: 'Fin du secondaire II (apprentissage ou gymnase)', dice: '1d20' }] },
+      { key: 'evAdo', lab: 'Événement de l\'adolescence', dice: '1d20', niv: true, ctx: 'ado', event: true },
+      { key: 'horsEcoleAdo', lab: 'Hors de l\'école : ce que devient l\'adolescent', dice: '1d20', niv: true, when: d => d.horsEcole?.etape === 'ado' && !d.horsEcole.voieForcee && !d.travailEnfant },
+      { key: 'travailAdo', lab: 'Travail avant 18 ans', dice: '1d20', noJoker: true, when: d => !d.travailEnfant && !d.horsEcole && d.precAdo?.length >= 2 },
+      { key: 'metierAdo', lab: 'Premier travail', dice: '1d20', when: d => d.travailAdoOk && typeof d.voieHE?.travail !== 'string' },
+      { key: 'etudes', lab: 'Fin du secondaire II (apprentissage ou gymnase)', dice: '1d20', ctx: 'ado', when: d => !d.horsEcole }] },
   { id: 'adulte', titre: 'Entrée dans la vie adulte (18 ans)', age: 18, aide: 'Le niveau de vie de naissance fixe l\'épargne de départ (dollars internationaux, PPA). Avec la maturité, un d20 décide entre travail et haute école (HES, HEP, université, EPF). Choisissez d\'abord 3 compétences : le métier précis se tire ensuite, au moment où le personnage commence à travailler, d\'après ses compétences, ses études, son rêve et toute sa fiche ; il changera selon les situations.',
     slots: [{ key: 'epargne', lab: 'Épargne (1d6 × le montant du niveau de vie)', dice: '1d6' },
       { key: 'voie', lab: 'Après la maturité : haute école ou travail', dice: '1d20', when: d => d.lyceeIdx === 2 },
@@ -327,34 +377,72 @@ export const VOIES = [
 ];
 // Événements qui comptent comme facteurs de précarité pour le travail des enfants.
 const EV_PRECAIRES = /Malnutrition|Perte d'un parent|Exil|Travail des enfants|pauvreté du foyer|Petit boulot|Parent à 16|Décrochage/;
-// Tout ce qui pèse sur le choix d'un métier : pays, époque, études, caractéristiques, compétences, don.
+// Tout ce qui pèse sur le choix d'un métier : pays (et sa richesse à l'époque), époque, études, caractéristiques, compétences, don, parcours hors de l'école.
 export function facteursMetier(ch, d, age, extra = {}) {
   const an = ch.annee ?? anneePartie;
-  return { rev: d.lieu.famille?.rev || 'II', anneeTravail: an != null ? an + age : 2000, etudes: d.etudesIdx ?? 0, mods: d.mods,
+  const anneeTravail = an != null ? an + age : 2000;
+  return { rev: d.lieu.famille ? CTX.revenuA(d.lieu.famille, anneeTravail) : 'II', anneeTravail, etudes: d.etudesIdx ?? 0, mods: d.mods,
     comps: [...(ch.compsInnees || []), ...(ch.comps || [])], don: naissanceResult('don', v(ch, 'don'), ch),
-    famillePrecedente: d.travailPrecoce?.job.fam, reve: v(ch, 'reve') ? REVES[v(ch, 'reve')] : null, ...extra };
+    famillePrecedente: d.travailPrecoce?.job.fam, reve: v(ch, 'reve') ? REVES[v(ch, 'reve')] : null,
+    horsEcole: !!d.horsEcole, crime: !!d.voieHE?.crime, soldat: !!d.voieHE?.soldat, ...extra };
 }
-// Travail des enfants : possible dès 2 facteurs de précarité réunis, après la petite enfance.
+// Sortie de l'école : par la scolarité (enfance), puis par un événement de l'adolescence ou le contexte du pays.
+function sortieEcole(ch, d) {
+  const sexe = naissanceResult('sexe', v(ch, 'sexe'), ch);
+  if (d.scolarite?.sortie) {
+    const jamais = d.scolarite.txt === 'Jamais scolarisé';
+    d.horsEcole = { etape: 'enfance', age: jamais ? 6 : 9 + (v(ch, 'scolarite') % 3), cause: jamais ? 'jamais scolarisé' : 'sortie de l\'école avant le secondaire II' };
+    return;
+  }
+  const ev = d.events.evAdo;
+  if (!ev) return;
+  if (ev.quitteEcole) d.horsEcole = { etape: 'ado', age: 14, cause: ev.quitteEcole, voieForcee: ev.voieForcee };
+  else if (/^Décrochage scolaire/.test(ev.txt)) d.horsEcole = { etape: 'ado', age: 15, cause: 'décrochage scolaire' };
+  else if (sexe === 'Femme' && d.ctx.ado.periodes.some(p => /talibans/.test(p.nom))) d.horsEcole = { etape: 'ado', age: 12, cause: 'école interdite aux filles par les talibans' };
+}
+// Contexte du tirage de la voie hors de l'école.
+function voieHorsEcole(ch, d) {
+  const he = d.horsEcole;
+  if (!he) return;
+  const an = ch.annee ?? anneePartie;
+  const tr = d.ctx[he.etape];
+  if (he.voieForcee) { d.voieHE = VOIES_HORS_ECOLE.find(o => o.k === he.voieForcee); d.voieHE = { ...d.voieHE, lab: d.voieHE.lab.split(' :')[0], carac: null, comp: null }; return; }
+  const key = he.etape === 'enfance' ? 'horsEcole' : 'horsEcoleAdo';
+  d.voiesPossibles = voiesHorsEcole({ rev: d.lieu.pays ? CTX.revenuA(d.lieu.pays, an != null ? an + he.age : null) : 'II', types: tr.types, femme: naissanceResult('sexe', v(ch, 'sexe'), ch) === 'Femme',
+    annee: an != null ? an + he.age : 2000, niveau: d.origine?.court });
+  if (v(ch, key) != null) { d.voieScore = v(ch, key) + d.nivMod; d.voieHE = choisirVoie(d.voiesPossibles, d.voieScore); }
+}
+// Travail des enfants : possible dès 2 facteurs de précarité réunis (dont guerre, famine ou révolution dans le pays), après la petite enfance ;
+// obligatoire hors de l'école quand la voie tirée est le travail.
 function travailPrecoce(ch, d) {
   const an = ch.annee ?? anneePartie;
-  const base = { niveau: d.origine?.court, rev: d.lieu.famille?.rev, annee: an };
+  const base = { niveau: d.origine?.court, rev: d.lieu.pays ? CTX.revenuA(d.lieu.pays, an != null ? an + 6 : null) : d.lieu.famille?.rev, annee: an };
   const evs = k => (d.events[k] && EV_PRECAIRES.test(d.events[k].txt) ? [d.events[k].txt.split(' :')[0].toLowerCase()] : []);
+  const he = d.horsEcole, vh = d.voieHE;
   if (d.scolarite && v(ch, 'evEnfance') != null) {
-    d.precEnfance = MET.precarite({ ...base, scolarite: d.scolarite.txt, events: [...evs('evPetite'), ...evs('evEnfance')] });
+    d.precEnfance = MET.precarite({ ...base, scolarite: d.scolarite.txt, events: [...new Set([...d.ctx.petite.facteurs, ...d.ctx.enfance.facteurs]), ...evs('evPetite'), ...evs('evEnfance')] });
     d.seuilEnfance = MET.seuilTravail(d.precEnfance.length, false);
-    if (v(ch, 'travailEnfance') != null) d.travailEnfant = v(ch, 'travailEnfance') <= d.seuilEnfance;
+    if (he?.etape === 'enfance') d.travailEnfant = vh ? !!vh.travail : null;
+    else if (v(ch, 'travailEnfance') != null) d.travailEnfant = v(ch, 'travailEnfance') <= d.seuilEnfance;
   }
   if (!d.travailEnfant && v(ch, 'evAdo') != null && d.precEnfance) {
-    d.precAdo = [...d.precEnfance, ...evs('evAdo')];
+    d.precAdo = [...d.precEnfance, ...d.ctx.ado.facteurs.filter(f => !d.precEnfance.includes(f)), ...evs('evAdo')];
     d.seuilAdo = MET.seuilTravail(d.precAdo.length, true);
-    if (v(ch, 'travailAdo') != null) d.travailAdoOk = v(ch, 'travailAdo') <= d.seuilAdo;
+    if (he?.etape === 'ado') d.travailAdoOk = vh ? !!vh.travail : null;
+    else if (v(ch, 'travailAdo') != null) d.travailAdoOk = v(ch, 'travailAdo') <= d.seuilAdo;
   }
   const key = d.travailEnfant ? 'metierEnfance' : d.travailAdoOk ? 'metierAdo' : null;
-  if (key && v(ch, key) != null) {
-    const age = d.travailEnfant ? 6 + (v(ch, 'travailEnfance') % 6) : 12 + (v(ch, 'travailAdo') % 6);
+  const sexe = naissanceResult('sexe', v(ch, 'sexe'), ch);
+  if (!key) return;
+  const age = he && vh?.travail ? Math.max(7, he.age) : d.travailEnfant ? 6 + (v(ch, 'travailEnfance') % 6) : 12 + (v(ch, 'travailAdo') % 6);
+  // Emploi imposé par la voie (envoyé aux champs) ou tiré au d20.
+  if (typeof vh?.travail === 'string') {
+    const job = MET.emploi(vh.travail);
+    d.travailPrecoce = { age, job, lab: MET.nomEmploi(job, sexe) };
+  } else if (v(ch, key) != null) {
     const f = { rev: base.rev || 'II', anneeTravail: an != null ? an + age : 2000, mods: d.mods, comps: ch.compsInnees || [] };
     const job = MET.choisir(MET.candidats(f, { enfant: true }), v(ch, key));
-    d.travailPrecoce = { age, job, lab: MET.nomEmploi(job, naissanceResult('sexe', v(ch, 'sexe'), ch)) };
+    d.travailPrecoce = { age, job, lab: MET.nomEmploi(job, sexe) };
   }
 }
 
@@ -363,22 +451,41 @@ export function derive(ch) {
   const d = { caracs: {}, mods: {}, complet: false };
   d.lieu = lieu(ch);
   d.parentsEtrangers = d.lieu.parentsEtrangers;
+  const an = ch.annee ?? anneePartie;
+  // Contexte du pays à chaque âge de l'enfance : guerres, révolutions, famines, crises, richesse à l'époque.
+  d.ctx = CTX.creation(d.lieu.pays, d.lieu.region, an);
   const nivLab = v(ch, 'niveau') ? naissanceResult('niveau', v(ch, 'niveau'), ch) : null;
   const ori = nivLab ? NIVEAUX[nivLab] : null;
   d.origine = ori;
   const bonus = new Set(ori?.bonus || []);
   if (ori?.choix && ch.origineChoix && ori.choix.includes(ch.origineChoix)) bonus.add(ch.origineChoix);
   d.nivMod = ori ? NIV_MOD[ori.court] : 0;
+  // Scolarité : niveau de vie + pays (école obligatoire appliquée ou non) + époque + guerre ou révolution.
+  d.ecoleMod = d.lieu.pays ? SCOLARITE_REV[d.ctx.revNaissance] + d.ctx.ecoleEpoque + d.ctx.enfance.malus : 0;
+  if (v(ch, 'scolarite') != null) d.scolarite = SCOLARITE.find(([max]) => clamp20(v(ch, 'scolarite') + d.nivMod + d.ecoleMod) <= max)[1];
   d.events = {};
   const evCarac = {}; let evEtudes = 0;
+  const TR = { evPetite: 'petite', evEnfance: 'enfance', evAdo: 'ado' };
+  const appliquer = eff => {
+    for (const [k, x] of Object.entries(eff.carac || {})) evCarac[k] = (evCarac[k] || 0) + x;
+    evEtudes += eff.etudes || 0;
+  };
   for (const key of EVENT_KEYS) {
     if (v(ch, key) == null) continue;
-    const eff = EVENEMENTS_ENFANCE[key][clamp20(v(ch, key) + d.nivMod)];
+    const tr = d.ctx[TR[key]];
+    const face = clamp20(v(ch, key) + d.nivMod + tr.malus);
+    let eff = CTX.evenementContexte(tr, key, face) || EVENEMENTS_ENFANCE[key][face];
+    // Déjà hors de l'école : les événements scolaires prennent une autre forme.
+    const dejaDehors = key === 'evEnfance' ? d.scolarite?.sortie : key === 'evAdo' ? d.horsEcole : false;
+    if (dejaDehors && SANS_ECOLE[eff.txt.split(' :')[0]]) eff = SANS_ECOLE[eff.txt.split(' :')[0]];
     d.events[key] = eff;
-    for (const [k, x] of Object.entries(eff.carac || {})) evCarac[k] = (evCarac[k] || 0) + x;
+    appliquer(eff);
     if (eff.choix && ch.evChoix?.[key]) evCarac[ch.evChoix[key]] = (evCarac[ch.evChoix[key]] || 0) + 1;
-    evEtudes += eff.etudes || 0;
+    if (key === 'evEnfance') { sortieEcole(ch, d); voieHorsEcole(ch, d); }
   }
+  if (!d.horsEcole && d.scolarite) { sortieEcole(ch, d); voieHorsEcole(ch, d); }
+  if (!d.horsEcole && d.events.evAdo) { sortieEcole(ch, d); voieHorsEcole(ch, d); }
+  if (d.voieHE) appliquer(d.voieHE);
   for (const { k } of CARACS) {
     const base = v(ch, k);
     if (base == null) { d.caracs[k] = null; d.mods[k] = 0; continue; }
@@ -392,18 +499,27 @@ export function derive(ch) {
   d.age = ch.age ?? AGE_DEPART;
   d.apparence = {};
   for (const [k, a] of Object.entries(APPARENCE)) d.apparence[k] = v(ch, k) ? a.t[v(ch, k)] : null;
-  if (v(ch, 'scolarite') != null) d.scolarite = SCOLARITE.find(([max]) => clamp20(v(ch, 'scolarite') + d.nivMod) <= max)[1];
-  if (v(ch, 'survieEnfant') != null && ori) d.mortEnfant = v(ch, 'survieEnfant') <= SURVIE_ENFANT[ori.court];
+  // Mortalité avant 5 ans : niveau de vie, époque, guerre et famine dans le pays.
+  if (ori) {
+    const tp = d.ctx.petite.types;
+    d.seuilSurvie = Math.min(60, Math.max(d.ctx.surviePlancher, Math.round(SURVIE_ENFANT[ori.court] * d.ctx.survieMult)) + (tp.has('guerre') ? 3 : 0) + (tp.has('famine') ? 5 : 0));
+  }
+  if (v(ch, 'survieEnfant') != null && ori) d.mortEnfant = v(ch, 'survieEnfant') <= d.seuilSurvie;
   travailPrecoce(ch, d);
-  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes + (d.travailEnfant ? -4 : d.travailAdoOk ? -2 : 0) + (NEURO_ETUDES[naissanceResult('neuro', v(ch, 'neuro'), ch)] || 0);
-  if (v(ch, 'etudes') != null && d.caracs.ESP != null) {
+  d.etudesBonus = d.nivMod + (d.scolarite?.etudes || 0) + evEtudes + d.ctx.ado.malus + (d.travailEnfant ? -4 : d.travailAdoOk ? -2 : 0) + (NEURO_ETUDES[naissanceResult('neuro', v(ch, 'neuro'), ch)] || 0);
+  // Hors de l'école : aucun diplôme, et plus aucune étude possible ensuite.
+  if (d.horsEcole && (d.horsEcole.etape === 'enfance' || v(ch, 'evAdo') != null)) { d.lyceeIdx = 0; d.etudesIdx = 0; }
+  if (!d.horsEcole && v(ch, 'etudes') != null && d.caracs.ESP != null) {
     d.etudesScore = v(ch, 'etudes') + d.mods.ESP + d.etudesBonus;
     d.lyceeIdx = Math.min(2, etudesIndex(d.etudesScore));
     d.etudesIdx = d.lyceeIdx;
   }
+  // Guerre ou révolution entre 18 et 23 ans : les universités ferment ou se vident (fermées en Chine pendant la Révolution culturelle).
+  const tj = d.ctx.jeune;
+  d.voieCtx = tj.periodes.some(p => p.nom === 'la Révolution culturelle') ? -20 : (tj.types.has('guerre') ? -3 : 0) + (tj.types.has('revolution') ? -2 : 0);
   // Entrée dans la vie adulte : avec la maturité, 1d20 + ESP + niveau de vie + avance au lycée − travail précoce − pays pauvre.
   if (d.lyceeIdx === 2 && v(ch, 'voie') != null) {
-    d.voieMod = d.mods.ESP + d.nivMod + Math.max(0, Math.floor((d.etudesScore - 11) / 2)) - (d.travailPrecoce ? 3 : 0) - (d.lieu.famille?.rev === 'F' ? 2 : 0);
+    d.voieMod = d.mods.ESP + d.nivMod + Math.max(0, Math.floor((d.etudesScore - 11) / 2)) - (d.travailPrecoce ? 3 : 0) - (CTX.revenuA(d.lieu.famille, an != null ? an + 18 : null) === 'F' ? 2 : 0) + d.voieCtx;
     d.voieScore = v(ch, 'voie') + d.voieMod;
     d.voie = VOIES.find(x => d.voieScore <= x.max);
     if (d.voie.idx) { d.etudesIdx = d.voie.idx; d.finEtudes = d.voie.fin; }
