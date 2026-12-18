@@ -97,7 +97,10 @@ async function route() {
   if (!m) { S.code = null; S.party = null; return renderLobby(); }
   S.code = m[1]; S.party = null; S.chars = []; S.rolls = []; S.me = null; S.meLoaded = false; S.charsLoaded = false;
   renderShell();
-  const timer = setTimeout(() => { if (!S.party) setStatus('La partie ne répond pas encore. Vérifiez le lien ou votre connexion.'); }, 10000);
+  const timer = setTimeout(() => { if (!S.party) setStatus(S.store.mode === 'p2p'
+    ? 'Recherche de la partie… Elle s\'affichera dès qu\'un joueur qui l\'a déjà ouverte (par exemple la personne qui vous a invité) aura le site ouvert. Vous pouvez laisser cette page ouverte.'
+    : 'La partie ne répond pas encore. Vérifiez le lien ou votre connexion.'); }, 8000);
+  S.peers = 0;
   S.unwatch = S.store.watch(S.code, {
     onParty(p) {
       clearTimeout(timer);
@@ -115,6 +118,7 @@ async function route() {
       renderActionPanel();
     },
     onRolls(list) { S.rolls = list; renderJournal(); },
+    onPeers(n) { S.peers = n; document.querySelectorAll('.peers').forEach(el => el.replaceWith(peersLine())); },
     onError(e) { console.error(e); setStatus('Connexion perdue avec le serveur. Les changements reprendront à la reconnexion.'); },
   });
 }
@@ -193,9 +197,17 @@ function renderLobby() {
     ));
 }
 function modeBanner() {
-  return S.store.mode === 'local'
-    ? h('p', { class: 'banner', role: 'note' }, h('strong', {}, 'Mode local. '), 'Le serveur de partage n\'est pas encore branché : la partie n\'est visible que dans ce navigateur (plusieurs onglets possibles).')
-    : null;
+  if (S.store.mode === 'local') return h('p', { class: 'banner', role: 'note' }, h('strong', {}, 'Mode local. '), 'Le partage en ligne est indisponible dans ce navigateur : la partie n\'est visible qu\'ici (plusieurs onglets possibles).');
+  if (S.store.mode === 'p2p' && S.code && !S.party?.solo) return peersLine();
+  return null;
+}
+// Partage direct entre navigateurs : la partie ne circule que lorsque des joueurs sont connectés en même temps.
+function peersLine() {
+  const n = S.peers || 0;
+  return h('p', { class: 'banner peers', role: 'status' }, n
+    ? h('strong', {}, `${n} autre${n > 1 ? 's' : ''} joueur${n > 1 ? 's' : ''} connecté${n > 1 ? 's' : ''}. `)
+    : h('strong', {}, 'Aucun autre joueur connecté pour l\'instant. '),
+    'Chaque joueur garde une copie de la partie ; elle se met à jour quand vous êtes en ligne en même temps. Pour inviter, envoyez le lien et gardez cette page ouverte pendant que vos amis le rejoignent.');
 }
 
 // ---------- Partie ----------
