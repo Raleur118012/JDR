@@ -16,17 +16,21 @@ puis ouvrez http://localhost:8000. Sans configuration, le site tourne en **mode 
 
 ## Jouer à plusieurs en ligne
 
-1. Créez un projet gratuit sur https://supabase.com.
+Sans rien configurer, le site partage les parties **directement entre navigateurs** (pair-à-pair WebRTC avec [Trystero](https://github.com/dmotz/trystero), relais publics Nostr pour se trouver) : aucun compte, aucun serveur. Chaque joueur qui a ouvert la partie en garde une copie dans son navigateur et la transmet aux autres quand ils sont connectés en même temps. Pour inviter : envoyez le lien `https://…/#p-abc123` et gardez la page ouverte pendant que vos amis le rejoignent.
+
+Pour que la partie reste disponible même quand personne n'est connecté, on peut brancher Supabase (gratuit) à la place :
+
+1. Créez un projet sur https://supabase.com.
 2. Dans *SQL Editor*, collez et exécutez `supabase/schema.sql`.
 3. Dans *Project Settings > API*, copiez l'URL du projet et la clé `anon` dans `config.js`.
-4. Publiez le dossier (GitHub Pages : *Settings > Pages > Deploy from a branch*, branche `main`, dossier `/`).
 
-Le lien d'une partie a la forme `https://…/#p-abc123` : quiconque l'a peut la rejoindre.
+Publication : GitHub Pages, *Settings > Pages > Deploy from a branch*, branche `main`, dossier `/`.
 
 ## Organisation
 
 - `js/rules.js` : tables et calculs des règles, sans interface
-- `js/store.js` : stockage (Supabase en ligne, ou local)
+- `js/store.js` : stockage (pair-à-pair par défaut, Supabase si configuré, sinon local)
+- `vendor/trystero.js` : bibliothèque pair-à-pair (Trystero 0.27, licence MIT), en un seul fichier
 - `js/app.js` : interface
 - `css/style.css` : styles
 - `supabase/schema.sql` : tables et droits côté serveur
