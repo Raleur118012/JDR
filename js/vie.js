@@ -202,6 +202,10 @@ function propres(sit, out, niveau) {
     case 'placement': return out === 'nette' ? '+1d6 × 20 j de revenu' : out === 'echec' ? '-1d6 × 20 j de revenu' : '';
     case 'heritage': return ok ? '+1d6 × 30 j de revenu' : '';
     case 'famine': case 'guerre': case 'exode': return out === 'echec' ? '-1d6 Santé, -1d6 Moral' : '';
+    case 'coup': return ok ? (niveau === 'prudente' ? '' : '+1d6 × 10 j de revenu') : out === 'echec' && niveau !== 'prudente' ? '-1d6 Santé, réputation -1, -1d6 × 10 j de revenu' : '';
+    case 'soulevement': return ok && niveau !== 'prudente' ? 'réputation +1' : out === 'echec' ? '-1d6 Santé' : '';
+    case 'policePolitique': return out === 'echec' ? '-1d6 Santé, -2 Moral' : '';
+    case 'criseLocale': return out === 'echec' ? 'épargne divisée par 2' : '';
     default: return '';
   }
 }
